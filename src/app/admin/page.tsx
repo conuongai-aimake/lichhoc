@@ -80,7 +80,7 @@ export default function AdminPage() {
 
   // Template builder form (FR-04)
   const [tplName, setTplName] = useState("");
-  const [tplTier, setTplTier] = useState<"COMMUNITY" | "PRO" | "ELITE">("PRO");
+  const [tplTier, setTplTier] = useState<"COMMUNITY" | "PRO" | "ELITE" | "COACHING" | "ONBOARDING">("PRO");
   const [tplDuration, setTplDuration] = useState<"W4" | "W8" | "M3" | "M6" | "M12">("W8");
   const [tplMaxPerWeek, setTplMaxPerWeek] = useState(2);
   const [tplMinHours, setTplMinHours] = useState(24);
@@ -208,7 +208,12 @@ export default function AdminPage() {
         maxSessionsPerWeek: Number(tplMaxPerWeek),
         minHoursBetweenSessions: Number(tplMinHours),
         freeRescheduleLimit: Number(tplFreeReschedule),
-        autoCohortTiers: tplTier === "ELITE" ? ["COMMUNITY", "PRO", "ELITE"] : tplTier === "PRO" ? ["COMMUNITY", "PRO"] : ["COMMUNITY"],
+        autoCohortTiers:
+          tplTier === "ELITE"
+            ? ["COMMUNITY", "PRO", "ELITE"]
+            : tplTier === "PRO"
+            ? ["COMMUNITY", "PRO"]
+            : [tplTier, "COMMUNITY"],
         sessions: tplSessions.map((s, idx) => ({
           sequenceOrder: idx + 1,
           title: s.title,
@@ -537,6 +542,8 @@ export default function AdminPage() {
                 <option value="COMMUNITY">COMMUNITY</option>
                 <option value="PRO">PRO</option>
                 <option value="ELITE">ELITE</option>
+                <option value="COACHING">COACHING</option>
+                <option value="ONBOARDING">ONBOARDING</option>
               </select>
               <select
                 value={tplDuration}
@@ -832,7 +839,7 @@ export default function AdminPage() {
               />
             </div>
             <div className="flex flex-wrap gap-3 text-xs pt-1">
-              {["COMMUNITY", "PRO", "ELITE"].map((tier) => (
+              {["COMMUNITY", "PRO", "ELITE", "COACHING", "ONBOARDING"].map((tier) => (
                 <label key={tier} className="flex items-center gap-1.5 font-medium text-slate-700">
                   <input
                     type="checkbox"

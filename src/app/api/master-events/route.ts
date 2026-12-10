@@ -8,7 +8,7 @@ import { apiErrorResponse, parsePagination } from "@/lib/api-error";
 const createMasterEventSchema = z.object({
   title: z.string().min(2),
   eventType: z.enum(["GROUP_RECURRING", "COHORT_EVENT"]),
-  allowedTiers: z.array(z.enum(["COMMUNITY", "PRO", "ELITE"])).min(1),
+  allowedTiers: z.array(z.enum(["COMMUNITY", "PRO", "ELITE", "COACHING", "ONBOARDING"])).min(1),
   startTimeUtc: z.string().datetime(),
   endTimeUtc: z.string().datetime(),
   taskIds: z.array(z.string()).default([]),

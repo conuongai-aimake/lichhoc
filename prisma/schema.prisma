@@ -30,6 +30,8 @@ enum ProgramTier {
   COMMUNITY
   PRO
   ELITE
+  COACHING
+  ONBOARDING
 }
 
 enum DurationPreset {

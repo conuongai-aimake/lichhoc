@@ -2,14 +2,16 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 
+const PROGRAM_TIERS = ["COMMUNITY", "PRO", "ELITE", "COACHING", "ONBOARDING"] as const;
+
 const createTemplateSchema = z.object({
   name: z.string().min(2),
-  tier: z.enum(["COMMUNITY", "PRO", "ELITE"]),
+  tier: z.enum(PROGRAM_TIERS),
   durationPreset: z.enum(["W4", "W8", "M3", "M6", "M12"]),
   maxSessionsPerWeek: z.number().int().min(1).max(7).default(2),
   minHoursBetweenSessions: z.number().int().min(0).max(168).default(24),
   freeRescheduleLimit: z.number().int().min(0).max(10).default(2),
-  autoCohortTiers: z.array(z.enum(["COMMUNITY", "PRO", "ELITE"])).default([]),
+  autoCohortTiers: z.array(z.enum(PROGRAM_TIERS)).default([]),
   sessions: z
     .array(
       z.object({
