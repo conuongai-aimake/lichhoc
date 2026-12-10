@@ -55,6 +55,13 @@ export async function PATCH(
       where: { id },
       include: {
         assignments: true,
+        enrollment: {
+          include: {
+            template: {
+              include: { templateSessions: true },
+            },
+          },
+        },
       },
     });
     if (!existing) {
@@ -62,6 +69,20 @@ export async function PATCH(
     }
 
     const data = parsed.data;
+
+    // Nếu buổi học chưa có bản ghi phân công nào (Chưa gán GV) mà Admin/Staff chọn Giảng viên, tìm task mặc định để tạo mới phân công
+    let fallbackTaskIds: string[] = [];
+    if (data.staffId && existing.assignments.length === 0 && existing.startTimeUtc && existing.endTimeUtc) {
+      const tplSession = existing.enrollment.template.templateSessions.find(
+        (ts) => ts.sequenceOrder === existing.sequenceOrder
+      );
+      if (tplSession && Array.isArray(tplSession.taskIds) && (tplSession.taskIds as string[]).length > 0) {
+        fallbackTaskIds = tplSession.taskIds as string[];
+      } else {
+        const firstTask = await prisma.taskLibrary.findFirst({ select: { id: true } });
+        if (firstTask) fallbackTaskIds = [firstTask.id];
+      }
+    }
     const lockKey = `session:edit:${id}`;
     const lock = await acquireDistributedLock(lockKey, 15);
     if (!lock.acquired) {
@@ -92,13 +113,29 @@ export async function PATCH(
         })
       );
 
-      if (data.staffId && existing.assignments.length > 0) {
-        batchOps.push(
-          prisma.sessionTaskAssignment.updateMany({
-            where: { bookedSessionId: id },
-            data: { staffId: data.staffId },
-          })
-        );
+      if (data.staffId) {
+        if (existing.assignments.length > 0) {
+          batchOps.push(
+            prisma.sessionTaskAssignment.updateMany({
+              where: { bookedSessionId: id },
+              data: { staffId: data.staffId },
+            })
+          );
+        } else if (existing.startTimeUtc && existing.endTimeUtc && fallbackTaskIds.length > 0) {
+          for (const taskId of fallbackTaskIds) {
+            batchOps.push(
+              prisma.sessionTaskAssignment.create({
+                data: {
+                  bookedSessionId: id,
+                  taskId,
+                  staffId: data.staffId,
+                  startTimeUtc: existing.startTimeUtc,
+                  endTimeUtc: existing.endTimeUtc,
+                },
+              })
+            );
+          }
+        }
       }
 
       batchOps.push(
