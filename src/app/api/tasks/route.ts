@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
+import { apiErrorResponse, parsePagination } from "@/lib/api-error";
 
 const createTaskSchema = z.object({
   name: z.string().min(2),
@@ -10,17 +11,20 @@ const createTaskSchema = z.object({
   requiredSkillTags: z.array(z.string()).default([]),
 });
 
-export async function GET() {
+export async function GET(req: Request) {
   try {
-    const tasks = await prisma.taskLibrary.findMany({
-      orderBy: { createdAt: "desc" },
-    });
-    return NextResponse.json({ tasks });
+    const { limit, offset } = parsePagination(new URL(req.url).searchParams);
+    const [tasks, total] = await Promise.all([
+      prisma.taskLibrary.findMany({
+        orderBy: { createdAt: "desc" },
+        take: limit,
+        skip: offset,
+      }),
+      prisma.taskLibrary.count(),
+    ]);
+    return NextResponse.json({ tasks, pagination: { limit, offset, total } });
   } catch (error) {
-    return NextResponse.json(
-      { error: "Không thể tải kho đầu việc", detail: String(error) },
-      { status: 500 }
-    );
+    return apiErrorResponse("TASKS_LIST_FAILED", "Không thể tải kho đầu việc", 500, error);
   }
 }
 

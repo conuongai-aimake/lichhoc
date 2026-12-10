@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { apiErrorResponse, parsePagination } from "@/lib/api-error";
 
 const createEventSchema = z
   .object({
@@ -46,24 +47,34 @@ export async function GET(req: Request) {
     const staffId = searchParams.get("staffId");
     const sourceModule = searchParams.get("sourceModule");
     const includeCancelled = searchParams.get("includeCancelled") === "true";
+    const { limit, offset } = parsePagination(searchParams);
 
-    const events = await prisma.staffScheduleEvent.findMany({
-      where: {
-        ...(staffId ? { staffId } : {}),
-        ...(sourceModule ? { sourceModule: sourceModule as never } : {}),
-        ...(includeCancelled ? {} : { status: { not: "CANCELLED" } }),
-      },
-      include: {
-        staff: { select: { id: true, fullName: true, email: true } },
-      },
-      orderBy: { startTimeUtc: "asc" },
-    });
+    const where = {
+      ...(staffId ? { staffId } : {}),
+      ...(sourceModule ? { sourceModule: sourceModule as never } : {}),
+      ...(includeCancelled ? {} : { status: { not: "CANCELLED" as const } }),
+    };
 
-    return NextResponse.json({ events });
+    const [events, total] = await Promise.all([
+      prisma.staffScheduleEvent.findMany({
+        where,
+        include: {
+          staff: { select: { id: true, fullName: true, email: true } },
+        },
+        orderBy: { startTimeUtc: "asc" },
+        take: limit,
+        skip: offset,
+      }),
+      prisma.staffScheduleEvent.count({ where }),
+    ]);
+
+    return NextResponse.json({ events, pagination: { limit, offset, total } });
   } catch (error) {
-    return NextResponse.json(
-      { error: "Không thể tải danh sách lịch sự kiện nhân sự", detail: String(error) },
-      { status: 500 }
+    return apiErrorResponse(
+      "STAFF_EVENTS_LIST_FAILED",
+      "Không thể tải danh sách lịch sự kiện nhân sự",
+      500,
+      error
     );
   }
 }

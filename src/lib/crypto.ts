@@ -1,12 +1,11 @@
 import crypto from "crypto";
+import { getEncryptionKey } from "@/config/env";
 
 const ALGORITHM = "aes-256-gcm";
 const IV_LENGTH = 12;
 
 function getMasterKey(): Buffer {
-  const raw =
-    process.env.ENCRYPTION_KEY ??
-    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  const raw = getEncryptionKey();
   if (/^[0-9a-fA-F]{64}$/.test(raw)) {
     return Buffer.from(raw, "hex");
   }

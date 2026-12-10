@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { calculateEndDateUtc } from "@/lib/timezone";
 import { buildMagicLinkUrl, generateMagicToken } from "@/lib/auth";
+import { apiErrorResponse, parsePagination } from "@/lib/api-error";
 
 const createEnrollmentSchema = z.object({
   studentEmail: z.string().email(),
@@ -12,27 +13,44 @@ const createEnrollmentSchema = z.object({
   startDateUtc: z.string().datetime(),
 });
 
-export async function GET() {
+export async function GET(req: Request) {
   try {
-    const enrollments = await prisma.enrollment.findMany({
-      include: {
-        student: { select: { id: true, email: true, fullName: true, timezone: true } },
-        template: { select: { id: true, name: true, tier: true, durationPreset: true, freeRescheduleLimit: true } },
-        bookedSessions: { orderBy: { sequenceOrder: "asc" } },
-      },
-      orderBy: { createdAt: "desc" },
-    });
+    const { limit, offset } = parsePagination(new URL(req.url).searchParams);
+    const [enrollments, total] = await Promise.all([
+      prisma.enrollment.findMany({
+        include: {
+          student: { select: { id: true, email: true, fullName: true, timezone: true } },
+          template: {
+            select: {
+              id: true,
+              name: true,
+              tier: true,
+              durationPreset: true,
+              freeRescheduleLimit: true,
+            },
+          },
+          bookedSessions: { orderBy: { sequenceOrder: "asc" } },
+        },
+        orderBy: { createdAt: "desc" },
+        take: limit,
+        skip: offset,
+      }),
+      prisma.enrollment.count(),
+    ]);
 
     return NextResponse.json({
       enrollments: enrollments.map((e) => ({
         ...e,
         magicLinkUrl: buildMagicLinkUrl(e.magicToken),
       })),
+      pagination: { limit, offset, total },
     });
   } catch (error) {
-    return NextResponse.json(
-      { error: "Không thể tải danh sách hồ sơ ghi danh", detail: String(error) },
-      { status: 500 }
+    return apiErrorResponse(
+      "ENROLLMENTS_LIST_FAILED",
+      "Không thể tải danh sách hồ sơ ghi danh",
+      500,
+      error
     );
   }
 }

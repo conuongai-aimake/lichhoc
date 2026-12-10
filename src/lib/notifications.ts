@@ -1,3 +1,5 @@
+import { loadEnv } from "@/config/env";
+
 export interface ReminderPayload {
   sessionId: string;
   recipientEmail: string;
@@ -13,12 +15,13 @@ export interface ReminderPayload {
  * SRS FR-12: Kênh nhắc nhở đa tầng (Email / Zalo ZNS / Telegram) trước 30 phút kèm nút vào thẳng phòng Zoom.
  */
 export async function dispatchMultiChannelReminder(payload: ReminderPayload) {
+  const env = loadEnv();
   const results: Array<{ channel: string; status: "SENT" | "MOCK_SKIPPED" | "FAILED" }> = [];
 
-  const webhookMap: Record<string, string | undefined> = {
-    EMAIL: process.env.REMINDER_EMAIL_WEBHOOK_URL,
-    ZALO_ZNS: process.env.REMINDER_ZALO_ZNS_WEBHOOK_URL,
-    TELEGRAM: process.env.REMINDER_TELEGRAM_WEBHOOK_URL,
+  const webhookMap: Record<string, string> = {
+    EMAIL: env.REMINDER_EMAIL_WEBHOOK_URL,
+    ZALO_ZNS: env.REMINDER_ZALO_ZNS_WEBHOOK_URL,
+    TELEGRAM: env.REMINDER_TELEGRAM_WEBHOOK_URL,
   };
 
   for (const channel of payload.channels) {
@@ -38,7 +41,10 @@ export async function dispatchMultiChannelReminder(payload: ReminderPayload) {
         }),
       });
       results.push({ channel, status: res.ok ? "SENT" : "FAILED" });
-    } catch {
+    } catch (err) {
+      console.warn(
+        `[REMINDER_DISPATCH_ERROR] channel=${channel} session=${payload.sessionId} cause=${err instanceof Error ? err.message : String(err)}`
+      );
       results.push({ channel, status: "FAILED" });
     }
   }

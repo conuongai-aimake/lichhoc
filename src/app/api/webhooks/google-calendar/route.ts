@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
+import { loadEnv } from "@/config/env";
 
 const googleBusyWebhookSchema = z.object({
   channelId: z.string().min(1),
@@ -21,11 +22,8 @@ export async function POST(req: Request) {
   const startedAt = Date.now();
   try {
     const secret = req.headers.get("x-goog-channel-token");
-    if (
-      process.env.GOOGLE_WEBHOOK_SECRET &&
-      secret &&
-      secret !== process.env.GOOGLE_WEBHOOK_SECRET
-    ) {
+    const expectedSecret = loadEnv().GOOGLE_WEBHOOK_SECRET;
+    if (expectedSecret && secret && secret !== expectedSecret) {
       return NextResponse.json({ error: "Invalid webhook secret" }, { status: 401 });
     }
 

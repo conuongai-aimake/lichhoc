@@ -1,7 +1,9 @@
 import Redis from "ioredis";
 import crypto from "crypto";
+import { loadEnv } from "@/config/env";
 
 const CART_LOCK_TTL_SECONDS = 15 * 60; // FR-07: 15 minutes Redis TTL
+const MAX_MEMORY_LOCK_ENTRIES = 5000;  // Chặn phình bộ nhớ khi dùng fallback in-memory
 
 interface MemoryEntry {
   value: string;
@@ -13,19 +15,24 @@ let redisClient: Redis | null = null;
 let redisFailed = false;
 
 function getRedis(): Redis | null {
-  if (redisFailed || !process.env.REDIS_URL) return null;
+  const redisUrl = loadEnv().REDIS_URL;
+  if (redisFailed || !redisUrl) return null;
   if (!redisClient) {
     try {
-      redisClient = new Redis(process.env.REDIS_URL, {
+      redisClient = new Redis(redisUrl, {
         maxRetriesPerRequest: 1,
         enableOfflineQueue: false,
         lazyConnect: true,
       });
-      redisClient.on("error", () => {
+      redisClient.on("error", (err) => {
         redisFailed = true;
+        console.warn(`[LOCK_REDIS_FALLBACK] Chuyển sang in-memory lock: ${err.message}`);
       });
-    } catch {
+    } catch (err) {
       redisFailed = true;
+      console.warn(
+        `[LOCK_REDIS_INIT_ERROR] Không khởi tạo được Redis, dùng fallback in-memory: ${err instanceof Error ? err.message : String(err)}`
+      );
       return null;
     }
   }
@@ -36,6 +43,16 @@ function cleanExpiredMemory() {
   const now = Date.now();
   for (const [k, v] of memoryStore.entries()) {
     if (v.expiresAtMs <= now) memoryStore.delete(k);
+  }
+  // Giới hạn kích thước cache/lock in-memory theo AGENTS.md Mục 7
+  if (memoryStore.size > MAX_MEMORY_LOCK_ENTRIES) {
+    const overflow = memoryStore.size - MAX_MEMORY_LOCK_ENTRIES;
+    let removed = 0;
+    for (const k of memoryStore.keys()) {
+      memoryStore.delete(k);
+      removed += 1;
+      if (removed >= overflow) break;
+    }
   }
 }
 

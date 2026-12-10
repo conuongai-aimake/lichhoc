@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { decryptSecret } from "./crypto";
 import { formatGmt7, formatInTimezone } from "./timezone";
+import { loadEnv } from "@/config/env";
 
 export interface CalendarSyncSessionInput {
   sessionId: string;
@@ -36,8 +37,9 @@ export interface CalendarSyncResult {
 }
 
 async function refreshGoogleAccessToken(refreshToken: string): Promise<string | null> {
-  const clientId = process.env.GOOGLE_CLIENT_ID;
-  const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+  const env = loadEnv();
+  const clientId = env.GOOGLE_CLIENT_ID;
+  const clientSecret = env.GOOGLE_CLIENT_SECRET;
   if (!clientId || !clientSecret) return null;
 
   const res = await fetch("https://oauth2.googleapis.com/token", {
@@ -127,9 +129,10 @@ export async function syncSessionToGoogleCalendar(
   const studentSummary = input.title;
   const trainerSummary = `[Coaching] ${input.title} — ${input.studentName}`;
 
+  const env = loadEnv();
   if (
-    process.env.GOOGLE_CLIENT_ID &&
-    process.env.GOOGLE_CLIENT_SECRET &&
+    env.GOOGLE_CLIENT_ID &&
+    env.GOOGLE_CLIENT_SECRET &&
     input.trainerGoogleRefreshTokenEncrypted
   ) {
     try {
@@ -175,8 +178,10 @@ export async function syncSessionToGoogleCalendar(
           };
         }
       }
-    } catch {
-      // Fallback to mock IDs if network/OAuth token is temporarily unavailable
+    } catch (err) {
+      console.warn(
+        `[GCAL_SYNC_FALLBACK] session=${input.sessionId} cause=${err instanceof Error ? err.message : String(err)}`
+      );
     }
   }
 
