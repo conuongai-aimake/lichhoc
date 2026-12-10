@@ -108,6 +108,7 @@ model User {
   fullName           String       @map("full_name")
   phoneZalo          String       @default("") @map("phone_zalo")
   role               UserRole     @default(STUDENT)
+  roles              Json?
   permissions        Json?
   bookingLocked      Boolean      @default(false) @map("booking_locked")
   feeBalanceVnd      Int          @default(0) @map("fee_balance_vnd")

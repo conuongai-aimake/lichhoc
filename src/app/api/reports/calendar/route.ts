@@ -85,7 +85,7 @@ export async function GET(req: Request) {
         orderBy: { startTimeUtc: "asc" },
       }),
       prisma.user.findMany({
-        where: { role: "STAFF" },
+        where: { OR: [{ role: "STAFF" }, { staffProfile: { isNot: null } }] },
         include: { staffProfile: true },
       }),
       prisma.zoomPool.findMany({

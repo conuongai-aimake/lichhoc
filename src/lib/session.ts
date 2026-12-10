@@ -10,7 +10,54 @@ export interface SessionUser {
   email: string;
   fullName: string;
   role: SessionRole;
+  roles?: SessionRole[];
   exp: number;
+}
+
+const VALID_ROLES: SessionRole[] = ["ADMIN", "OPERATOR", "STAFF", "STUDENT"];
+const ROLE_PRIORITY: SessionRole[] = ["ADMIN", "OPERATOR", "STAFF", "STUDENT"];
+
+/**
+ * Chuẩn hóa danh sách nhiều vai trò của 1 tài khoản (vd: ["ADMIN", "STAFF"]).
+ * Luôn đảm bảo bootstrap admin có quyền ADMIN song song với các vai trò khác.
+ */
+export function normalizeUserRoles(
+  primaryRole: SessionRole,
+  rawRoles: unknown,
+  email?: string
+): SessionRole[] {
+  const set = new Set<SessionRole>();
+  if (VALID_ROLES.includes(primaryRole)) set.add(primaryRole);
+  if (Array.isArray(rawRoles)) {
+    for (const r of rawRoles) {
+      if (typeof r === "string" && VALID_ROLES.includes(r as SessionRole)) {
+        set.add(r as SessionRole);
+      }
+    }
+  }
+  if (email && isBootstrapAdminEmail(email)) {
+    set.add("ADMIN");
+  }
+  return ROLE_PRIORITY.filter((r) => set.has(r));
+}
+
+export function pickPrimaryRole(roles: SessionRole[]): SessionRole {
+  for (const r of ROLE_PRIORITY) {
+    if (roles.includes(r)) return r;
+  }
+  return "STUDENT";
+}
+
+export function userHasRole(user: Pick<SessionUser, "role" | "roles">, target: SessionRole): boolean {
+  if (user.role === target) return true;
+  return Array.isArray(user.roles) && user.roles.includes(target);
+}
+
+export function userHasAnyRole(
+  user: Pick<SessionUser, "role" | "roles">,
+  targets: SessionRole[]
+): boolean {
+  return targets.some((t) => userHasRole(user, t));
 }
 
 const BOOTSTRAP_ADMIN_EMAILS = new Set([

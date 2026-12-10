@@ -3,6 +3,8 @@ import { loadEnv } from "@/config/env";
 import { prisma } from "@/lib/db";
 import {
   isBootstrapAdminEmail,
+  normalizeUserRoles,
+  pickPrimaryRole,
   SESSION_COOKIE_NAME,
   signSessionToken,
   type SessionRole,
@@ -78,23 +80,31 @@ export async function GET(req: Request) {
     if (dbUser && dbUser.status === "INACTIVE" && !isBootstrapAdmin) {
       return NextResponse.redirect(new URL("/login?error=inactive", origin));
     }
-    if (dbUser && dbUser.role === "STUDENT" && !isBootstrapAdmin) {
+    const roles = normalizeUserRoles(
+      (dbUser?.role as SessionRole) ?? "ADMIN",
+      dbUser?.roles,
+      email
+    );
+    const hasInternalRole = roles.some((r) => r === "ADMIN" || r === "OPERATOR" || r === "STAFF");
+    if (!hasInternalRole) {
       return NextResponse.redirect(new URL("/login?error=student_use_magic_link", origin));
     }
 
-    const effectiveRole: SessionRole = isBootstrapAdmin
-      ? "ADMIN"
-      : (dbUser!.role as SessionRole);
+    const effectiveRole = pickPrimaryRole(roles);
 
     const sessionToken = await signSessionToken({
       userId: dbUser?.id ?? `bootstrap_${email}`,
       email,
       fullName: dbUser?.fullName ?? profile.name ?? email,
       role: effectiveRole,
+      roles,
     });
 
-    const defaultLanding =
-      effectiveRole === "STAFF" ? "/trainer" : effectiveRole === "OPERATOR" ? "/operator" : nextPath;
+    const defaultLanding = roles.includes("ADMIN")
+      ? nextPath
+      : roles.includes("OPERATOR")
+      ? "/operator"
+      : "/trainer";
 
     const res = NextResponse.redirect(new URL(defaultLanding, origin));
     res.cookies.set(SESSION_COOKIE_NAME, sessionToken, {

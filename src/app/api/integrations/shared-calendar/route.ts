@@ -36,7 +36,10 @@ export async function POST() {
     if (pullRes.error) errors.push(pullRes.error);
 
     const activeStaff = await prisma.user.findMany({
-      where: { role: "STAFF", status: "ACTIVE" },
+      where: {
+        status: "ACTIVE",
+        OR: [{ role: "STAFF" }, { staffProfile: { isNot: null } }],
+      },
       select: { id: true, fullName: true, email: true },
     });
 

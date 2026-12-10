@@ -18,6 +18,7 @@ interface MeUser {
   email: string;
   fullName: string;
   role: "ADMIN" | "OPERATOR" | "STAFF" | "STUDENT";
+  roles?: Array<"ADMIN" | "OPERATOR" | "STAFF" | "STUDENT">;
 }
 
 const NAV_ITEMS = [
@@ -83,8 +84,9 @@ export function Navbar() {
     );
   }
 
+  const userRoles = me ? (me.roles && me.roles.length > 0 ? me.roles : [me.role]) : [];
   const allowedNavItems = me
-    ? NAV_ITEMS.filter((item) => item.roles.includes(me.role))
+    ? NAV_ITEMS.filter((item) => item.roles.some((r) => userRoles.includes(r as MeUser["role"])))
     : [];
 
   return (
@@ -142,9 +144,14 @@ export function Navbar() {
             <div className="flex items-center gap-2 border-l border-slate-200 pl-2 text-xs">
               <span className="hidden sm:inline text-slate-600 font-medium">
                 {me.fullName}{" "}
-                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-700">
-                  {me.role}
-                </span>
+                {userRoles.map((r) => (
+                  <span
+                    key={r}
+                    className="ml-1 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-700"
+                  >
+                    {r}
+                  </span>
+                ))}
               </span>
               <button
                 onClick={handleLogout}

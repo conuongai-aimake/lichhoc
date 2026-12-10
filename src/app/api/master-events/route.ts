@@ -36,7 +36,10 @@ export async function GET(req: Request) {
       }),
       prisma.masterEvent.count(),
       prisma.taskLibrary.findMany({ select: { id: true, name: true, durationMinutes: true } }),
-      prisma.user.findMany({ where: { role: "STAFF" }, select: { id: true, fullName: true } }),
+      prisma.user.findMany({
+        where: { OR: [{ role: "STAFF" }, { staffProfile: { isNot: null } }] },
+        select: { id: true, fullName: true },
+      }),
     ]);
 
     const taskMap = new Map(allTasks.map((t) => [t.id, t]));

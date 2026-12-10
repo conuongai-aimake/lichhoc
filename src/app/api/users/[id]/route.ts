@@ -3,11 +3,15 @@ import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { apiErrorResponse } from "@/lib/api-error";
+import { pickPrimaryRole, type SessionRole } from "@/lib/session";
+
+const ROLE_ENUM = z.enum(["ADMIN", "OPERATOR", "STAFF", "STUDENT"]);
 
 const patchUserSchema = z.object({
   fullName: z.string().min(2).optional(),
   phoneZalo: z.string().optional(),
-  role: z.enum(["ADMIN", "OPERATOR", "STAFF", "STUDENT"]).optional(),
+  role: ROLE_ENUM.optional(),
+  roles: z.array(ROLE_ENUM).min(1).optional(),
   status: z.enum(["ACTIVE", "ON_LEAVE", "INACTIVE", "ARCHIVED"]).optional(),
   bookingLocked: z.boolean().optional(),
   feeBalanceVnd: z.number().int().min(0).optional(),
@@ -50,23 +54,34 @@ export async function PATCH(
       mandatoryRestBlocks,
       actorId,
       permissions,
+      roles,
       ...userFields
     } = parsed.data;
+
+    const normalizedRoles = roles ? Array.from(new Set(roles)) as SessionRole[] : undefined;
 
     const user = await prisma.user.update({
       where: { id },
       data: {
         ...userFields,
+        ...(normalizedRoles
+          ? {
+              role: pickPrimaryRole(normalizedRoles),
+              roles: normalizedRoles as Prisma.InputJsonValue,
+            }
+          : {}),
         ...(permissions ? { permissions: permissions as Prisma.InputJsonValue } : {}),
       },
     });
 
-    if (
+    const shouldEnsureStaffProfile =
+      (normalizedRoles && normalizedRoles.includes("STAFF")) ||
       capableTaskIds !== undefined ||
       weeklyHoursQuota !== undefined ||
       calendarConnectionStatus !== undefined ||
-      mandatoryRestBlocks !== undefined
-    ) {
+      mandatoryRestBlocks !== undefined;
+
+    if (shouldEnsureStaffProfile) {
       await prisma.staffProfile.upsert({
         where: { userId: id },
         update: {

@@ -69,7 +69,10 @@ export async function POST(req: Request) {
           orderBy: { startTimeUtc: "asc" },
         }),
         prisma.taskLibrary.findMany({ select: { id: true, name: true } }),
-        prisma.user.findMany({ where: { role: "STAFF" }, select: { id: true, fullName: true } }),
+        prisma.user.findMany({
+          where: { OR: [{ role: "STAFF" }, { staffProfile: { isNot: null } }] },
+          select: { id: true, fullName: true },
+        }),
       ]);
 
       const taskNameMap = new Map(allTasks.map((t) => [t.id, t.name]));
@@ -123,7 +126,10 @@ export async function POST(req: Request) {
       await Promise.all([
         prisma.taskLibrary.findMany(),
         prisma.user.findMany({
-          where: { role: "STAFF", status: "ACTIVE" },
+          where: {
+            status: "ACTIVE",
+            OR: [{ role: "STAFF" }, { staffProfile: { isNot: null } }],
+          },
           include: {
             staffProfile: true,
             sessionTaskAssignments: {

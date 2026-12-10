@@ -22,6 +22,7 @@ interface DirectoryUser {
   fullName: string;
   phoneZalo: string;
   role: "ADMIN" | "OPERATOR" | "STAFF" | "STUDENT";
+  roles?: Array<"ADMIN" | "OPERATOR" | "STAFF" | "STUDENT">;
   permissions: Record<string, boolean>;
   bookingLocked: boolean;
   feeBalanceVnd: number;
@@ -72,16 +73,39 @@ export function AdminUserDirectory({ tasks }: { tasks: Array<{ id: string; name:
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [phoneZalo, setPhoneZalo] = useState("");
-  const [role, setRole] = useState<"ADMIN" | "OPERATOR" | "STAFF" | "STUDENT">("STAFF");
+  const [selectedRoles, setSelectedRoles] = useState<Array<"ADMIN" | "OPERATOR" | "STAFF" | "STUDENT">>(["STAFF"]);
   const [weeklyQuota, setWeeklyQuota] = useState(40);
   const [selectedTasks, setSelectedTasks] = useState<string[]>([]);
   const [permTemplates, setPermTemplates] = useState(true);
   const [permFee, setPermFee] = useState(true);
   const [permReportOnly, setPermReportOnly] = useState(false);
 
-  // Inline Edit User state
+  // Inline Edit User state (hỗ trợ chọn nhiều vai trò cùng lúc)
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
-  const [editUserForm, setEditUserForm] = useState({ fullName: "", phoneZalo: "", feeBalanceVnd: 0 });
+  const [editUserForm, setEditUserForm] = useState<{
+    fullName: string;
+    phoneZalo: string;
+    feeBalanceVnd: number;
+    roles: Array<"ADMIN" | "OPERATOR" | "STAFF" | "STUDENT">;
+  }>({ fullName: "", phoneZalo: "", feeBalanceVnd: 0, roles: ["STAFF"] });
+
+  function toggleCreateRole(r: "ADMIN" | "OPERATOR" | "STAFF" | "STUDENT") {
+    setSelectedRoles((prev) => {
+      if (prev.includes(r)) {
+        return prev.length > 1 ? prev.filter((x) => x !== r) : prev;
+      }
+      return [...prev, r];
+    });
+  }
+
+  function toggleEditRole(r: "ADMIN" | "OPERATOR" | "STAFF" | "STUDENT") {
+    setEditUserForm((prev) => {
+      if (prev.roles.includes(r)) {
+        return prev.roles.length > 1 ? { ...prev, roles: prev.roles.filter((x) => x !== r) } : prev;
+      }
+      return { ...prev, roles: [...prev.roles, r] };
+    });
+  }
 
   async function handleSaveUserEdit(id: string) {
     const res = await fetch(`/api/users/${id}`, {
@@ -134,7 +158,7 @@ export function AdminUserDirectory({ tasks }: { tasks: Array<{ id: string; name:
         fullName,
         email,
         phoneZalo,
-        role,
+        roles: selectedRoles,
         weeklyHoursQuota: Number(weeklyQuota),
         capableTaskIds: selectedTasks,
         permissions: {
@@ -270,9 +294,9 @@ export function AdminUserDirectory({ tasks }: { tasks: Array<{ id: string; name:
               key={t.id}
               onClick={() => {
                 setGroup(t.id as typeof group);
-                if (t.id === "admin_operator") setRole("OPERATOR");
-                if (t.id === "staff") setRole("STAFF");
-                if (t.id === "student") setRole("STUDENT");
+                if (t.id === "admin_operator") setSelectedRoles(["OPERATOR"]);
+                if (t.id === "staff") setSelectedRoles(["STAFF"]);
+                if (t.id === "student") setSelectedRoles(["STUDENT"]);
               }}
               className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
                 group === t.id
@@ -342,18 +366,32 @@ export function AdminUserDirectory({ tasks }: { tasks: Array<{ id: string; name:
               onChange={(e) => setPhoneZalo(e.target.value)}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
-            <select
-              value={role}
-              onChange={(e) => setRole(e.target.value as typeof role)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            >
-              <option value="ADMIN">ADMIN (Quản trị viên)</option>
-              <option value="OPERATOR">OPERATOR (Tư vấn / CSKH)</option>
-              <option value="STAFF">STAFF (Giảng viên / Mentor)</option>
-              <option value="STUDENT">STUDENT (Học viên / Khách hàng)</option>
-            </select>
+            <div className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
+              <div className="font-semibold text-slate-700">
+                Vai trò (có thể chọn nhiều vai trò cùng lúc):
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(
+                  [
+                    ["ADMIN", "Quản trị (ADMIN)"],
+                    ["OPERATOR", "CSKH (OPERATOR)"],
+                    ["STAFF", "Giảng viên (STAFF)"],
+                    ["STUDENT", "Học viên (STUDENT)"],
+                  ] as const
+                ).map(([code, label]) => (
+                  <label key={code} className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={selectedRoles.includes(code)}
+                      onChange={() => toggleCreateRole(code)}
+                    />
+                    <span>{label}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
 
-            {(role === "ADMIN" || role === "OPERATOR") && (
+            {(selectedRoles.includes("ADMIN") || selectedRoles.includes("OPERATOR")) && (
               <div className="space-y-1.5 rounded-xl bg-slate-50 p-3 text-xs">
                 <div className="font-semibold text-slate-700">Phân quyền chi tiết:</div>
                 <label className="flex items-center gap-2">
@@ -383,7 +421,7 @@ export function AdminUserDirectory({ tasks }: { tasks: Array<{ id: string; name:
               </div>
             )}
 
-            {role === "STAFF" && (
+            {selectedRoles.includes("STAFF") && (
               <div className="space-y-2 rounded-xl bg-slate-50 p-3 text-xs">
                 <div>
                   <label className="font-semibold text-slate-700">Định mức giờ/tuần</label>
@@ -426,14 +464,29 @@ export function AdminUserDirectory({ tasks }: { tasks: Array<{ id: string; name:
               Danh sách ({users.length})
             </h3>
             <div className="divide-y divide-slate-100">
-              {users.map((u) => (
+              {users.map((u) => {
+                const uRoles = u.roles && u.roles.length > 0 ? u.roles : [u.role];
+                const isStaff = uRoles.includes("STAFF") || Boolean(u.staffProfile);
+                const isStudent = uRoles.includes("STUDENT");
+                return (
                 <div key={u.id} className="py-3.5 flex flex-wrap items-center justify-between gap-3">
                   <div className="space-y-0.5">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-bold text-sm text-slate-900">{u.fullName}</span>
-                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">
-                        {u.role}
-                      </span>
+                      {uRoles.map((r) => (
+                        <span
+                          key={r}
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            r === "ADMIN"
+                              ? "bg-indigo-100 text-indigo-800"
+                              : r === "STAFF"
+                              ? "bg-sky-100 text-sky-800"
+                              : "bg-slate-100 text-slate-700"
+                          }`}
+                        >
+                          {r}
+                        </span>
+                      ))}
                       <span
                         className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
                           u.status === "ACTIVE"
@@ -452,7 +505,7 @@ export function AdminUserDirectory({ tasks }: { tasks: Array<{ id: string; name:
                     <div className="text-xs text-slate-500">
                       {u.email} {u.phoneZalo ? `• Zalo/SĐT: ${u.phoneZalo}` : ""}
                     </div>
-                    {u.role === "STAFF" && u.staffProfile && (
+                    {isStaff && u.staffProfile && (
                       <div className="text-[11px] text-slate-600">
                         Định mức: <strong>{u.staffProfile.weeklyHoursQuota ?? 40}h/tuần</strong> •{" "}
                         Kỹ năng: {Array.isArray(u.staffProfile.capableTaskIds) ? u.staffProfile.capableTaskIds.length : 0} đầu việc •{" "}
@@ -462,7 +515,7 @@ export function AdminUserDirectory({ tasks }: { tasks: Array<{ id: string; name:
                         </strong>
                       </div>
                     )}
-                    {u.role === "STUDENT" && (
+                    {isStudent && (
                       <div className="text-[11px] text-slate-600">
                         Gói đã mua: <strong>{u.enrollments.length}</strong> • Công nợ:{" "}
                         <strong>{u.feeBalanceVnd.toLocaleString("vi-VN")} VND</strong>
@@ -477,7 +530,7 @@ export function AdminUserDirectory({ tasks }: { tasks: Array<{ id: string; name:
 
                   <div className="flex flex-col items-end gap-2">
                     <div className="flex flex-wrap items-center gap-2">
-                      {u.role === "STAFF" && (
+                      {isStaff && (
                         <button
                           onClick={() => toggleStaffStatus(u)}
                           className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
@@ -486,7 +539,7 @@ export function AdminUserDirectory({ tasks }: { tasks: Array<{ id: string; name:
                           {u.status === "ACTIVE" ? "Đặt On Leave" : "Kích hoạt lại"}
                         </button>
                       )}
-                      {u.role === "STUDENT" && (
+                      {isStudent && (
                         <>
                           <button
                             onClick={() => regenerateMagicLink(u.id)}
@@ -515,6 +568,7 @@ export function AdminUserDirectory({ tasks }: { tasks: Array<{ id: string; name:
                             fullName: u.fullName,
                             phoneZalo: u.phoneZalo ?? "",
                             feeBalanceVnd: u.feeBalanceVnd ?? 0,
+                            roles: uRoles,
                           });
                         }}
                         className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
@@ -529,47 +583,62 @@ export function AdminUserDirectory({ tasks }: { tasks: Array<{ id: string; name:
                       </button>
                     </div>
                     {editingUserId === u.id && (
-                      <div className="flex flex-wrap items-center gap-2 rounded-xl bg-slate-50 p-2 text-xs">
-                        <input
-                          value={editUserForm.fullName}
-                          onChange={(e) => setEditUserForm((p) => ({ ...p, fullName: e.target.value }))}
-                          placeholder="Họ tên"
-                          className="rounded border border-slate-300 bg-white px-2 py-1"
-                        />
-                        <input
-                          value={editUserForm.phoneZalo}
-                          onChange={(e) => setEditUserForm((p) => ({ ...p, phoneZalo: e.target.value }))}
-                          placeholder="SĐT/Zalo"
-                          className="w-28 rounded border border-slate-300 bg-white px-2 py-1"
-                        />
-                        {u.role === "STUDENT" && (
+                      <div className="space-y-2 rounded-xl bg-slate-50 p-2.5 text-xs border border-slate-200">
+                        <div className="flex flex-wrap items-center gap-2">
                           <input
-                            type="number"
-                            value={editUserForm.feeBalanceVnd}
-                            onChange={(e) =>
-                              setEditUserForm((p) => ({ ...p, feeBalanceVnd: Number(e.target.value) }))
-                            }
-                            placeholder="Công nợ VND"
+                            value={editUserForm.fullName}
+                            onChange={(e) => setEditUserForm((p) => ({ ...p, fullName: e.target.value }))}
+                            placeholder="Họ tên"
+                            className="rounded border border-slate-300 bg-white px-2 py-1"
+                          />
+                          <input
+                            value={editUserForm.phoneZalo}
+                            onChange={(e) => setEditUserForm((p) => ({ ...p, phoneZalo: e.target.value }))}
+                            placeholder="SĐT/Zalo"
                             className="w-28 rounded border border-slate-300 bg-white px-2 py-1"
                           />
-                        )}
-                        <button
-                          onClick={() => handleSaveUserEdit(u.id)}
-                          className="rounded bg-indigo-600 px-3 py-1 font-semibold text-white"
-                        >
-                          Lưu
-                        </button>
-                        <button
-                          onClick={() => setEditingUserId(null)}
-                          className="rounded border border-slate-300 bg-white px-2 py-1 text-slate-600"
-                        >
-                          Hủy
-                        </button>
+                          {isStudent && (
+                            <input
+                              type="number"
+                              value={editUserForm.feeBalanceVnd}
+                              onChange={(e) =>
+                                setEditUserForm((p) => ({ ...p, feeBalanceVnd: Number(e.target.value) }))
+                              }
+                              placeholder="Công nợ VND"
+                              className="w-28 rounded border border-slate-300 bg-white px-2 py-1"
+                            />
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-3">
+                          {(["ADMIN", "OPERATOR", "STAFF", "STUDENT"] as const).map((rCode) => (
+                            <label key={rCode} className="flex items-center gap-1 font-medium cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={editUserForm.roles.includes(rCode)}
+                                onChange={() => toggleEditRole(rCode)}
+                              />
+                              {rCode}
+                            </label>
+                          ))}
+                          <button
+                            onClick={() => handleSaveUserEdit(u.id)}
+                            className="rounded bg-indigo-600 px-3 py-1 font-semibold text-white"
+                          >
+                            Lưu
+                          </button>
+                          <button
+                            onClick={() => setEditingUserId(null)}
+                            className="rounded border border-slate-300 bg-white px-2 py-1 text-slate-600"
+                          >
+                            Hủy
+                          </button>
+                        </div>
                       </div>
                     )}
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </div>

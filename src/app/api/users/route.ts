@@ -3,12 +3,16 @@ import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { apiErrorResponse, parsePagination } from "@/lib/api-error";
+import { normalizeUserRoles, pickPrimaryRole, type SessionRole } from "@/lib/session";
+
+const ROLE_ENUM = z.enum(["ADMIN", "OPERATOR", "STAFF", "STUDENT"]);
 
 const createUserSchema = z.object({
   email: z.string().email(),
   fullName: z.string().min(2),
   phoneZalo: z.string().optional().default(""),
-  role: z.enum(["ADMIN", "OPERATOR", "STAFF", "STUDENT"]),
+  role: ROLE_ENUM.optional(),
+  roles: z.array(ROLE_ENUM).min(1).optional(),
   status: z.enum(["ACTIVE", "ON_LEAVE", "INACTIVE"]).optional().default("ACTIVE"),
   permissions: z
     .object({
@@ -32,35 +36,39 @@ export async function GET(req: Request) {
     const group = searchParams.get("group"); // admin_operator | staff | student
     const { limit, offset } = parsePagination(searchParams);
 
-    const roleFilter =
-      group === "admin_operator"
-        ? { in: ["ADMIN" as const, "OPERATOR" as const] }
-        : group === "staff"
-        ? "STAFF" as const
-        : group === "student"
-        ? "STUDENT" as const
-        : undefined;
-
-    const where = roleFilter ? { role: roleFilter } : {};
-
-    const [users, total] = await Promise.all([
-      prisma.user.findMany({
-        where,
-        include: {
-          staffProfile: true,
-          enrollments: {
-            include: {
-              template: { select: { name: true, tier: true, freeRescheduleLimit: true } },
-            },
-            orderBy: { createdAt: "desc" },
+    const allUsers = await prisma.user.findMany({
+      include: {
+        staffProfile: true,
+        enrollments: {
+          include: {
+            template: { select: { name: true, tier: true, freeRescheduleLimit: true } },
           },
+          orderBy: { createdAt: "desc" },
         },
-        orderBy: { createdAt: "desc" },
-        take: limit,
-        skip: offset,
-      }),
-      prisma.user.count({ where }),
-    ]);
+      },
+      orderBy: { createdAt: "desc" },
+    });
+
+    const normalized = allUsers.map((u) => {
+      const roles = normalizeUserRoles(u.role as SessionRole, u.roles, u.email);
+      return { ...u, normalizedRoles: roles };
+    });
+
+    const filtered = normalized.filter((u) => {
+      if (group === "admin_operator") {
+        return u.normalizedRoles.includes("ADMIN") || u.normalizedRoles.includes("OPERATOR");
+      }
+      if (group === "staff") {
+        return u.normalizedRoles.includes("STAFF") || Boolean(u.staffProfile);
+      }
+      if (group === "student") {
+        return u.normalizedRoles.includes("STUDENT");
+      }
+      return true;
+    });
+
+    const total = filtered.length;
+    const users = filtered.slice(offset, offset + limit);
 
     return NextResponse.json({
       users: users.map((u) => ({
@@ -69,6 +77,7 @@ export async function GET(req: Request) {
         fullName: u.fullName,
         phoneZalo: u.phoneZalo,
         role: u.role,
+        roles: u.normalizedRoles,
         permissions: u.permissions ?? {},
         bookingLocked: u.bookingLocked,
         feeBalanceVnd: u.feeBalanceVnd,
@@ -105,15 +114,23 @@ export async function POST(req: Request) {
     }
 
     const d = parsed.data;
+    const rolesList: SessionRole[] =
+      d.roles && d.roles.length > 0
+        ? Array.from(new Set(d.roles))
+        : [d.role ?? "STAFF"];
+    const primaryRole = pickPrimaryRole(rolesList);
+    const isStaff = rolesList.includes("STAFF");
+
     const user = await prisma.user.create({
       data: {
         email: d.email.toLowerCase(),
         fullName: d.fullName,
         phoneZalo: d.phoneZalo,
-        role: d.role,
+        role: primaryRole,
+        roles: rolesList as Prisma.InputJsonValue,
         status: d.status,
         permissions: d.permissions as Prisma.InputJsonValue,
-        ...(d.role === "STAFF"
+        ...(isStaff
           ? {
               staffProfile: {
                 create: {

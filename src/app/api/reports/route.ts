@@ -18,7 +18,7 @@ export async function GET(req: Request) {
 
     if (type === "staff-hours") {
       const staffList = await prisma.user.findMany({
-        where: { role: "STAFF" },
+        where: { OR: [{ role: "STAFF" }, { staffProfile: { isNot: null } }] },
         include: {
           sessionTaskAssignments: {
             where: { bookedSession: { attendanceStatus: { not: "RESCHEDULED" } } },

@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { SESSION_COOKIE_NAME, verifySessionToken } from "@/lib/session";
+import { SESSION_COOKIE_NAME, userHasAnyRole, userHasRole, verifySessionToken } from "@/lib/session";
 
 const PUBLIC_PATHS = ["/login", "/api/auth/", "/book/", "/api/booking/", "/api/reschedule", "/api/webhooks/"];
 
@@ -9,10 +9,9 @@ function isPublicPath(pathname: string): boolean {
 }
 
 /**
- * 🔴 BLOCKER Bảo mật & Phân quyền (RBAC):
+ * 🔴 BLOCKER Bảo mật & Phân quyền (RBAC — hỗ trợ đa vai trò: vd ADMIN + STAFF):
  * - Chặn tuyệt đối người dùng chưa đăng nhập xem dữ liệu hệ thống (trả 401 cho API, chuyển hướng /login cho trang).
- * - Kiểm soát quyền truy cập theo vai trò ADMIN / OPERATOR / STAFF.
- * - Chỉ giữ công khai đúng cổng Magic Link học viên (/book/[magicToken]) và luồng đăng nhập (/login, /api/auth/*).
+ * - Kiểm soát quyền truy cập dựa trên tập vai trò `roles[]` của tài khoản.
  */
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
@@ -24,7 +23,6 @@ export async function middleware(req: NextRequest) {
   const token = req.cookies.get(SESSION_COOKIE_NAME)?.value;
   const user = await verifySessionToken(token);
 
-  // Chưa đăng nhập -> chặn ngay lập tức
   if (!user) {
     if (pathname.startsWith("/api/")) {
       return NextResponse.json(
@@ -37,8 +35,8 @@ export async function middleware(req: NextRequest) {
     return NextResponse.redirect(loginUrl);
   }
 
-  // Học viên không bao giờ được vào các trang/API nội bộ
-  if (user.role === "STUDENT") {
+  const hasInternalRole = userHasAnyRole(user, ["ADMIN", "OPERATOR", "STAFF"]);
+  if (!hasInternalRole) {
     if (pathname.startsWith("/api/")) {
       return NextResponse.json(
         { code: "FORBIDDEN", error: "Tài khoản học viên không có quyền truy cập khu vực nội bộ." },
@@ -48,20 +46,23 @@ export async function middleware(req: NextRequest) {
     return NextResponse.redirect(new URL("/login?error=student_use_magic_link", req.url));
   }
 
-  // Phân quyền theo vai trò cho các trang quản trị
-  if (pathname.startsWith("/admin") && user.role !== "ADMIN") {
-    return NextResponse.redirect(new URL(user.role === "STAFF" ? "/trainer" : "/operator", req.url));
+  if (pathname.startsWith("/admin") && !userHasRole(user, "ADMIN")) {
+    return NextResponse.redirect(
+      new URL(userHasRole(user, "OPERATOR") ? "/operator" : "/trainer", req.url)
+    );
   }
-  if ((pathname.startsWith("/operator") || pathname.startsWith("/reports")) && user.role === "STAFF") {
+  if (
+    (pathname.startsWith("/operator") || pathname.startsWith("/reports")) &&
+    !userHasAnyRole(user, ["ADMIN", "OPERATOR"])
+  ) {
     return NextResponse.redirect(new URL("/trainer", req.url));
   }
 
-  // Phân quyền API nhạy cảm
   if (
     (pathname.startsWith("/api/users") ||
       pathname.startsWith("/api/audit-logs") ||
       pathname.startsWith("/api/zoom-pool")) &&
-    user.role === "STAFF"
+    !userHasAnyRole(user, ["ADMIN", "OPERATOR"])
   ) {
     return NextResponse.json(
       { code: "FORBIDDEN", error: "Bạn không có quyền truy cập tài nguyên quản trị này." },

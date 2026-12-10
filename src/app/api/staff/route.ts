@@ -24,7 +24,7 @@ const updateStaffProfileSchema = z.object({
 export async function GET() {
   try {
     const staff = await prisma.user.findMany({
-      where: { role: "STAFF" },
+      where: { OR: [{ role: "STAFF" }, { staffProfile: { isNot: null } }] },
       include: { staffProfile: true },
       orderBy: { fullName: "asc" },
     });
