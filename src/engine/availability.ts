@@ -116,9 +116,11 @@ export function scanOneOnOneAvailability(params: {
 
   const results: AvailableSlotOption[] = [];
   const stepMs = stepMinutes * 60_000;
+  // Làm tròn lên mốc chẵn gần nhất theo stepMinutes (vd :00 hoặc :30, 00 giây) để không bao giờ lấy phút lẻ tại thời điểm đặt lịch
+  const alignedStartMs = Math.ceil(windowStartUtc.getTime() / stepMs) * stepMs;
 
   for (
-    let cursorMs = windowStartUtc.getTime();
+    let cursorMs = alignedStartMs;
     cursorMs + totalDurationMinutes * 60_000 <= windowEndUtc.getTime();
     cursorMs += stepMs
   ) {
