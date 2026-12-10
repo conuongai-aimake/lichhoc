@@ -36,6 +36,8 @@ interface ProgramTemplate {
     sequenceOrder: number;
     title: string;
     sessionMode: string;
+    taskIds?: string[];
+    executionType?: string;
   }>;
 }
 
@@ -84,10 +86,10 @@ export default function AdminPage() {
     Array<{
       title: string;
       sessionMode: "ONE_ON_ONE" | "GROUP_RECURRING";
-      taskId: string;
+      taskIds: string[];
       executionType: "SEQUENTIAL" | "PARALLEL";
     }>
-  >([{ title: "Buổi 1: Kickoff & Đánh giá đầu vào", sessionMode: "ONE_ON_ONE", taskId: "", executionType: "SEQUENTIAL" }]);
+  >([{ title: "Buổi 1: Kickoff & Đánh giá đầu vào", sessionMode: "ONE_ON_ONE", taskIds: [], executionType: "SEQUENTIAL" }]);
 
   // Master Event form
   const [evtTitle, setEvtTitle] = useState("");
@@ -110,7 +112,7 @@ export default function AdminPage() {
         setTasks(tRes.tasks);
         if (tRes.tasks[0]) {
           setTplSessions((prev) =>
-            prev.map((s) => (s.taskId ? s : { ...s, taskId: tRes.tasks[0].id }))
+            prev.map((s) => (s.taskIds.length > 0 ? s : { ...s, taskIds: [tRes.tasks[0].id] }))
           );
         }
       }
@@ -204,7 +206,7 @@ export default function AdminPage() {
           sequenceOrder: idx + 1,
           title: s.title,
           sessionMode: s.sessionMode,
-          taskIds: [s.taskId || tasks[0]?.id || "task_default"],
+          taskIds: s.taskIds.length > 0 ? s.taskIds : tasks[0] ? [tasks[0].id] : [],
           executionType: s.executionType,
         })),
       }),
@@ -243,6 +245,19 @@ export default function AdminPage() {
       const err = await res.json();
       setMessage(err.error ?? "Lỗi tạo sự kiện");
     }
+  }
+
+  function toggleSessionTask(sessionIdx: number, taskId: string) {
+    setTplSessions((prev) =>
+      prev.map((item, i) => {
+        if (i !== sessionIdx) return item;
+        const exists = item.taskIds.includes(taskId);
+        return {
+          ...item,
+          taskIds: exists ? item.taskIds.filter((id) => id !== taskId) : [...item.taskIds, taskId],
+        };
+      })
+    );
   }
 
   function toggleEvtTier(tier: string) {
@@ -569,7 +584,7 @@ export default function AdminPage() {
                       {
                         title: `Buổi ${p.length + 1}: Coaching 1:1`,
                         sessionMode: "ONE_ON_ONE",
-                        taskId: tasks[0]?.id ?? "",
+                        taskIds: tasks[0] ? [tasks[0].id] : [],
                         executionType: "SEQUENTIAL",
                       },
                     ])
@@ -620,20 +635,77 @@ export default function AdminPage() {
                       <option value="GROUP_RECURRING">Group tuần</option>
                     </select>
                     <select
-                      value={s.taskId}
+                      value={s.executionType}
                       onChange={(e) =>
                         setTplSessions((prev) =>
-                          prev.map((item, i) => (i === idx ? { ...item, taskId: e.target.value } : item))
+                          prev.map((item, i) =>
+                            i === idx
+                              ? { ...item, executionType: e.target.value as "SEQUENTIAL" | "PARALLEL" }
+                              : item
+                          )
                         )
                       }
                       className="rounded border border-slate-300 bg-white px-1.5 py-1 text-[11px]"
                     >
-                      {tasks.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name}
-                        </option>
-                      ))}
+                      <option value="SEQUENTIAL">Nối tiếp (Sequential)</option>
+                      <option value="PARALLEL">Song song (Parallel)</option>
                     </select>
+                  </div>
+
+                  {/* Chọn nhiều đầu việc cho mỗi buổi */}
+                  <div className="space-y-1 pt-1">
+                    <div className="flex items-center justify-between text-[11px] text-slate-600">
+                      <span className="font-semibold">
+                        Đầu việc ({s.taskIds.length} đã chọn)
+                      </span>
+                      <span className="font-semibold text-indigo-700">
+                        Tổng:{" "}
+                        {s.executionType === "SEQUENTIAL"
+                          ? s.taskIds.reduce(
+                              (sum, id) =>
+                                sum + (tasks.find((t) => t.id === id)?.durationMinutes ?? 0),
+                              0
+                            )
+                          : Math.max(
+                              0,
+                              ...s.taskIds.map(
+                                (id) => tasks.find((t) => t.id === id)?.durationMinutes ?? 0
+                              )
+                            )}{" "}
+                        phút
+                      </span>
+                    </div>
+                    <div className="space-y-1 rounded border border-slate-200 bg-white p-1.5 max-h-32 overflow-y-auto">
+                      {tasks.map((t) => {
+                        const orderIndex = s.taskIds.indexOf(t.id);
+                        const checked = orderIndex !== -1;
+                        return (
+                          <label
+                            key={t.id}
+                            className={`flex items-center justify-between gap-2 rounded px-1.5 py-1 text-[11px] cursor-pointer transition ${
+                              checked ? "bg-indigo-50 text-indigo-900 font-medium" : "hover:bg-slate-50 text-slate-700"
+                            }`}
+                          >
+                            <span className="flex items-center gap-1.5">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => toggleSessionTask(idx, t.id)}
+                              />
+                              {checked && (
+                                <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-indigo-600 text-[9px] font-bold text-white">
+                                  {orderIndex + 1}
+                                </span>
+                              )}
+                              <span>{t.name}</span>
+                            </span>
+                            <span className="shrink-0 text-[10px] text-slate-500">
+                              {t.durationMinutes}p
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
                   </div>
                 </div>
               ))}
