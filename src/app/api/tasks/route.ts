@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
+import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { apiErrorResponse, parsePagination } from "@/lib/api-error";
 
 const createTaskSchema = z.object({
   name: z.string().min(2),
+  category: z.string().trim().min(1).max(80).optional().default("Chung"),
   description: z.string().optional().default(""),
   durationMinutes: z.number().int().min(15).max(300),
   bufferMinutes: z.number().int().min(0).max(60).default(10),
@@ -13,14 +15,29 @@ const createTaskSchema = z.object({
 
 export async function GET(req: Request) {
   try {
-    const { limit, offset } = parsePagination(new URL(req.url).searchParams);
+    const searchParams = new URL(req.url).searchParams;
+    const { limit, offset } = parsePagination(searchParams);
+    const category = (searchParams.get("category") ?? "").trim();
+    const search = (searchParams.get("search") ?? "").trim();
+
+    const where: Prisma.TaskLibraryWhereInput = {};
+    if (category) where.category = category;
+    if (search) {
+      where.OR = [
+        { name: { contains: search } },
+        { description: { contains: search } },
+        { category: { contains: search } },
+      ];
+    }
+
     const [tasks, total] = await Promise.all([
       prisma.taskLibrary.findMany({
-        orderBy: { createdAt: "desc" },
+        where,
+        orderBy: [{ category: "asc" }, { createdAt: "desc" }],
         take: limit,
         skip: offset,
       }),
-      prisma.taskLibrary.count(),
+      prisma.taskLibrary.count({ where }),
     ]);
     return NextResponse.json({ tasks, pagination: { limit, offset, total } });
   } catch (error) {
@@ -44,9 +61,6 @@ export async function POST(req: Request) {
     });
     return NextResponse.json({ task }, { status: 201 });
   } catch (error) {
-    return NextResponse.json(
-      { error: "Không thể tạo đầu việc", detail: String(error) },
-      { status: 500 }
-    );
+    return apiErrorResponse("TASK_CREATE_FAILED", "Không thể tạo đầu việc", 500, error);
   }
 }

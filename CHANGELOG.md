@@ -7,6 +7,11 @@
 - **Chuyển cơ sở dữ liệu về thẳng Cloudflare D1** (`@prisma/adapter-d1` + binding `env.DB`, SQLite local cho dev, migration SQL tại `migrations/0001_init_d1.sql`, ghi nhận tại `docs/adr/0002-cloudflare-d1-database.md`).
 - **Bỏ cơ chế auto-complete sau 24 giờ**: Mọi phiên quá giờ kết thúc chuyển sang `PENDING_CONFIRMATION` (Chờ xác nhận) bắt buộc Giảng viên (hoặc Admin xác nhận thay) bấm `[Xác nhận Hoàn thành]`.
 ### Added
+- **Phân loại danh mục Đầu việc (`task_library.category`, migration `0006_task_category.sql`) & Nâng cấp Quản trị Tìm kiếm / Lọc nhanh / Phân trang**:
+  - Thêm cột `category` cho Kho đầu việc (hỗ trợ gợi ý nhanh hoặc nhập danh mục mới khi thêm/sửa).
+  - Thêm bộ chọn nhiều có tìm kiếm & lọc danh mục ([SearchableCheckList.tsx](file:///f:/V%E1%BA%ACN%20H%C3%80NH%20AGENT%20OS/src/components/SearchableCheckList.tsx)) cho mọi form gán Đầu việc / Giảng viên (Nhân sự, Program Templates, Sự kiện định kỳ).
+  - Hiển thị đầy đủ danh sách badge Đầu việc đảm nhận ngay trên từng thẻ Nhân sự, nâng cấp form Sửa nhân sự hiển thị đủ Họ tên, SĐT, Trạng thái, Định mức giờ/tuần, Vai trò kiêm nhiệm và Đầu việc đảm nhận.
+  - Bổ sung thanh tìm kiếm, chip lọc nhanh theo trạng thái/nhóm/danh mục/tier và phân trang trên toàn bộ các tab `/admin`.
 - **Quản lý Lịch đã lên của Học viên cho Quản trị viên, CSKH & Giảng viên/Staff**:
   - Mở quyền truy cập `/reports` (Báo cáo & Lịch HV) cho `STAFF` bên cạnh `ADMIN` và `OPERATOR`.
   - Bổ sung API `/api/booked-sessions` (phân trang + lọc theo học viên/giảng viên/trạng thái) và `/api/booked-sessions/[id]` (`PATCH` sửa tiêu đề, giảng viên, phòng Zoom, trạng thái; `DELETE` xóa buổi học + gỡ khỏi Freedom – Lịch chung + ghi `AuditLog`).

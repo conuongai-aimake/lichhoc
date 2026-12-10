@@ -12,7 +12,9 @@ import {
   Pencil,
   Trash2,
   ArrowRight,
+  Search,
 } from "lucide-react";
+import { SearchableCheckList } from "@/components/SearchableCheckList";
 
 interface DirectoryUser {
   id: string;
@@ -60,12 +62,23 @@ interface PendingSession {
   overdueOver2Hours: boolean;
 }
 
-export function AdminUserDirectory({ tasks }: { tasks: Array<{ id: string; name: string }> }) {
+export function AdminUserDirectory({
+  tasks,
+}: {
+  tasks: Array<{ id: string; name: string; category?: string; durationMinutes?: number }>;
+}) {
   const [group, setGroup] = useState<"admin_operator" | "staff" | "audit">("staff");
   const [users, setUsers] = useState<DirectoryUser[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [pendingConfirmations, setPendingConfirmations] = useState<PendingSession[]>([]);
   const [notice, setNotice] = useState("");
+
+  // Tìm kiếm, lọc nhanh theo trạng thái/danh mục & phân trang
+  const [userSearch, setUserSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<string>("");
+  const [taskCategoryFilter, setTaskCategoryFilter] = useState<string>("");
+  const [userPage, setUserPage] = useState(1);
+  const USERS_PER_PAGE = 8;
 
   // Create form
   const [fullName, setFullName] = useState("");
@@ -78,14 +91,36 @@ export function AdminUserDirectory({ tasks }: { tasks: Array<{ id: string; name:
   const [permFee, setPermFee] = useState(true);
   const [permReportOnly, setPermReportOnly] = useState(false);
 
-  // Inline Edit User state (hỗ trợ chọn nhiều vai trò cùng lúc)
+  // Inline Edit User state (đầy đủ thông tin: Họ tên, SĐT, Trạng thái, Vai trò, Định mức giờ, Đầu việc đảm nhận)
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
   const [editUserForm, setEditUserForm] = useState<{
     fullName: string;
     phoneZalo: string;
     feeBalanceVnd: number;
+    status: "ACTIVE" | "ON_LEAVE" | "INACTIVE" | "ARCHIVED";
+    weeklyHoursQuota: number;
+    capableTaskIds: string[];
     roles: Array<"ADMIN" | "OPERATOR" | "STAFF" | "STUDENT">;
-  }>({ fullName: "", phoneZalo: "", feeBalanceVnd: 0, roles: ["STAFF"] });
+  }>({
+    fullName: "",
+    phoneZalo: "",
+    feeBalanceVnd: 0,
+    status: "ACTIVE",
+    weeklyHoursQuota: 40,
+    capableTaskIds: [],
+    roles: ["STAFF"],
+  });
+
+  const taskMap = new Map(tasks.map((t) => [t.id, t]));
+  const taskOptions = tasks.map((t) => ({
+    id: t.id,
+    label: t.name,
+    category: t.category || "Chung",
+    subtitle: t.durationMinutes ? `${t.durationMinutes} phút` : undefined,
+  }));
+  const allTaskCategories = Array.from(
+    new Set(tasks.map((t) => t.category || "Chung"))
+  ).sort((a, b) => a.localeCompare(b, "vi"));
 
   function toggleCreateRole(r: "ADMIN" | "OPERATOR" | "STAFF" | "STUDENT") {
     setSelectedRoles((prev) => {
@@ -399,7 +434,7 @@ export function AdminUserDirectory({ tasks }: { tasks: Array<{ id: string; name:
             )}
 
             {selectedRoles.includes("STAFF") && (
-              <div className="space-y-2 rounded-xl bg-slate-50 p-3 text-xs">
+              <div className="space-y-2.5 rounded-xl bg-slate-50 p-3 text-xs">
                 <div>
                   <label className="font-semibold text-slate-700">Định mức giờ/tuần</label>
                   <input
@@ -411,23 +446,19 @@ export function AdminUserDirectory({ tasks }: { tasks: Array<{ id: string; name:
                     className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-sm"
                   />
                 </div>
-                <div className="font-semibold text-slate-700">Đầu việc đảm nhận (capable_task_ids):</div>
-                <div className="space-y-1 max-h-28 overflow-y-auto">
-                  {tasks.map((t) => (
-                    <label key={t.id} className="flex items-center gap-2">
-                      <input
-                        type="checkbox"
-                        checked={selectedTasks.includes(t.id)}
-                        onChange={() =>
-                          setSelectedTasks((prev) =>
-                            prev.includes(t.id) ? prev.filter((id) => id !== t.id) : [...prev, t.id]
-                          )
-                        }
-                      />
-                      <span>{t.name}</span>
-                    </label>
-                  ))}
-                </div>
+                <SearchableCheckList
+                  title="Đầu việc đảm nhận (capable_task_ids)"
+                  placeholder="Tìm đầu việc theo tên hoặc danh mục..."
+                  options={taskOptions}
+                  selectedIds={selectedTasks}
+                  showCategoryFilter
+                  maxHeightClass="max-h-40"
+                  onToggle={(id) =>
+                    setSelectedTasks((prev) =>
+                      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+                    )
+                  }
+                />
               </div>
             )}
 
@@ -436,77 +467,205 @@ export function AdminUserDirectory({ tasks }: { tasks: Array<{ id: string; name:
             </button>
           </form>
 
-          <div className="lg:col-span-2 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <h3 className="font-bold text-slate-900 mb-3 text-sm">
-              Danh sách ({users.length})
-            </h3>
+          {(() => {
+            const q = userSearch.trim().toLowerCase();
+            const filteredUsers = users.filter((u) => {
+              if (statusFilter && u.status !== statusFilter) return false;
+              const capIds = Array.isArray(u.staffProfile?.capableTaskIds)
+                ? u.staffProfile!.capableTaskIds
+                : [];
+              if (taskCategoryFilter) {
+                const hasCat = capIds.some(
+                  (tid) => (taskMap.get(tid)?.category || "Chung") === taskCategoryFilter
+                );
+                if (!hasCat) return false;
+              }
+              if (!q) return true;
+              const taskNamesText = capIds
+                .map((tid) => taskMap.get(tid)?.name ?? "")
+                .join(" ")
+                .toLowerCase();
+              return (
+                u.fullName.toLowerCase().includes(q) ||
+                u.email.toLowerCase().includes(q) ||
+                (u.phoneZalo ?? "").toLowerCase().includes(q) ||
+                taskNamesText.includes(q)
+              );
+            });
+            const totalPages = Math.max(1, Math.ceil(filteredUsers.length / USERS_PER_PAGE));
+            const safePage = Math.min(userPage, totalPages);
+            const pagedUsers = filteredUsers.slice(
+              (safePage - 1) * USERS_PER_PAGE,
+              safePage * USERS_PER_PAGE
+            );
+
+            return (
+          <div className="lg:col-span-2 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-bold text-slate-900 text-sm">
+                Danh sách ({filteredUsers.length}/{users.length})
+              </h3>
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                {[
+                  { id: "", label: "Tất cả" },
+                  { id: "ACTIVE", label: "Hoạt động" },
+                  { id: "ON_LEAVE", label: "On Leave" },
+                  { id: "INACTIVE", label: "Đã khóa" },
+                ].map((st) => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => {
+                      setStatusFilter(st.id);
+                      setUserPage(1);
+                    }}
+                    className={`rounded-full px-2.5 py-0.5 font-semibold transition ${
+                      statusFilter === st.id
+                        ? "bg-indigo-600 text-white"
+                        : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                    }`}
+                  >
+                    {st.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <div className="relative flex-1 min-w-[200px]">
+                <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-2" />
+                <input
+                  value={userSearch}
+                  onChange={(e) => {
+                    setUserSearch(e.target.value);
+                    setUserPage(1);
+                  }}
+                  placeholder="Tìm theo tên, email, SĐT hoặc tên đầu việc đảm nhận..."
+                  className="w-full rounded-lg border border-slate-300 pl-8 pr-3 py-1.5"
+                />
+              </div>
+              {group === "staff" && allTaskCategories.length > 0 && (
+                <select
+                  value={taskCategoryFilter}
+                  onChange={(e) => {
+                    setTaskCategoryFilter(e.target.value);
+                    setUserPage(1);
+                  }}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                >
+                  <option value="">Tất cả nhóm đầu việc</option>
+                  {allTaskCategories.map((c) => (
+                    <option key={c} value={c}>
+                      Nhóm: {c}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
             <div className="divide-y divide-slate-100">
-              {users.map((u) => {
+              {pagedUsers.length === 0 ? (
+                <p className="py-6 text-center text-xs text-slate-500">
+                  Không tìm thấy nhân sự nào khớp bộ lọc.
+                </p>
+              ) : (
+              pagedUsers.map((u) => {
                 const uRoles = u.roles && u.roles.length > 0 ? u.roles : [u.role];
                 const isStaff = uRoles.includes("STAFF") || Boolean(u.staffProfile);
                 const isStudent = uRoles.includes("STUDENT");
+                const capTaskIds = Array.isArray(u.staffProfile?.capableTaskIds)
+                  ? u.staffProfile!.capableTaskIds
+                  : [];
                 return (
-                <div key={u.id} className="py-3.5 flex flex-wrap items-center justify-between gap-3">
-                  <div className="space-y-0.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-bold text-sm text-slate-900">{u.fullName}</span>
-                      {uRoles.map((r) => (
+                <div key={u.id} className="py-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-1 flex-1 min-w-[240px]">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-bold text-sm text-slate-900">{u.fullName}</span>
+                        {uRoles.map((r) => (
+                          <span
+                            key={r}
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                              r === "ADMIN"
+                                ? "bg-indigo-100 text-indigo-800"
+                                : r === "STAFF"
+                                ? "bg-sky-100 text-sky-800"
+                                : "bg-slate-100 text-slate-700"
+                            }`}
+                          >
+                            {r}
+                          </span>
+                        ))}
                         <span
-                          key={r}
                           className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                            r === "ADMIN"
-                              ? "bg-indigo-100 text-indigo-800"
-                              : r === "STAFF"
-                              ? "bg-sky-100 text-sky-800"
-                              : "bg-slate-100 text-slate-700"
+                            u.status === "ACTIVE"
+                              ? "bg-emerald-50 text-emerald-700"
+                              : "bg-amber-50 text-amber-800"
                           }`}
                         >
-                          {r}
+                          {u.status}
                         </span>
-                      ))}
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                          u.status === "ACTIVE"
-                            ? "bg-emerald-50 text-emerald-700"
-                            : "bg-amber-50 text-amber-800"
-                        }`}
-                      >
-                        {u.status}
-                      </span>
-                      {u.bookingLocked && (
-                        <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-rose-700">
-                          Đã khóa đặt lịch
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-xs text-slate-500">
-                      {u.email} {u.phoneZalo ? `• Zalo/SĐT: ${u.phoneZalo}` : ""}
-                    </div>
-                    {isStaff && u.staffProfile && (
-                      <div className="text-[11px] text-slate-600">
-                        Định mức: <strong>{u.staffProfile.weeklyHoursQuota ?? 40}h/tuần</strong> •{" "}
-                        Kỹ năng: {Array.isArray(u.staffProfile.capableTaskIds) ? u.staffProfile.capableTaskIds.length : 0} đầu việc •{" "}
-                        Google Calendar:{" "}
-                        <strong className={u.staffProfile.calendarConnectionStatus === "CONNECTED" ? "text-emerald-700" : "text-rose-600"}>
-                          {u.staffProfile.calendarConnectionStatus ?? "CONNECTED"}
-                        </strong>
-                      </div>
-                    )}
-                    {isStudent && (
-                      <div className="text-[11px] text-slate-600">
-                        Gói đã mua: <strong>{u.enrollments.length}</strong> • Công nợ:{" "}
-                        <strong>{u.feeBalanceVnd.toLocaleString("vi-VN")} VND</strong>
-                        {u.enrollments[0] && (
-                          <>
-                            {" "}• Đổi lịch: {u.enrollments[0].rescheduleUsedCount}/{u.enrollments[0].freeRescheduleLimit}
-                          </>
+                        {u.bookingLocked && (
+                          <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-rose-700">
+                            Đã khóa đặt lịch
+                          </span>
                         )}
                       </div>
-                    )}
-                  </div>
+                      <div className="text-xs text-slate-500">
+                        {u.email} {u.phoneZalo ? `• Zalo/SĐT: ${u.phoneZalo}` : ""}
+                      </div>
+                      {isStaff && u.staffProfile && (
+                        <>
+                          <div className="text-[11px] text-slate-600">
+                            Định mức: <strong>{u.staffProfile.weeklyHoursQuota ?? 40}h/tuần</strong> •{" "}
+                            Đảm nhận: <strong>{capTaskIds.length} đầu việc</strong> •{" "}
+                            Google Calendar:{" "}
+                            <strong
+                              className={
+                                u.staffProfile.calendarConnectionStatus === "CONNECTED"
+                                  ? "text-emerald-700"
+                                  : "text-rose-600"
+                              }
+                            >
+                              {u.staffProfile.calendarConnectionStatus ?? "CONNECTED"}
+                            </strong>
+                          </div>
+                          {/* Hiển thị chi tiết các đầu việc nhân sự đảm nhận ngay trên thẻ danh sách */}
+                          <div className="flex flex-wrap gap-1 pt-0.5">
+                            {capTaskIds.length === 0 ? (
+                              <span className="text-[11px] italic text-amber-700">
+                                Chưa gán đầu việc đảm nhận — bấm Sửa để phân công
+                              </span>
+                            ) : (
+                              capTaskIds.map((tid) => {
+                                const tInfo = taskMap.get(tid);
+                                return (
+                                  <span
+                                    key={tid}
+                                    className="inline-flex items-center gap-1 rounded-md border border-indigo-100 bg-indigo-50/70 px-2 py-0.5 text-[11px] text-indigo-900"
+                                  >
+                                    {tInfo?.category && (
+                                      <span className="rounded bg-white px-1 text-[9px] font-bold text-indigo-700">
+                                        {tInfo.category}
+                                      </span>
+                                    )}
+                                    <span>{tInfo?.name ?? tid}</span>
+                                  </span>
+                                );
+                              })
+                            )}
+                          </div>
+                        </>
+                      )}
+                      {isStudent && (
+                        <div className="text-[11px] text-slate-600">
+                          Gói đã mua: <strong>{u.enrollments.length}</strong> • Công nợ:{" "}
+                          <strong>{u.feeBalanceVnd.toLocaleString("vi-VN")} VND</strong>
+                        </div>
+                      )}
+                    </div>
 
-                  <div className="flex flex-col items-end gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
                       {isStaff && (
                         <button
                           onClick={() => toggleStaffStatus(u)}
@@ -523,6 +682,9 @@ export function AdminUserDirectory({ tasks }: { tasks: Array<{ id: string; name:
                             fullName: u.fullName,
                             phoneZalo: u.phoneZalo ?? "",
                             feeBalanceVnd: u.feeBalanceVnd ?? 0,
+                            status: u.status,
+                            weeklyHoursQuota: u.staffProfile?.weeklyHoursQuota ?? 40,
+                            capableTaskIds: capTaskIds,
                             roles: uRoles,
                           });
                         }}
@@ -537,65 +699,150 @@ export function AdminUserDirectory({ tasks }: { tasks: Array<{ id: string; name:
                         <Trash2 className="h-3 w-3" /> Xóa
                       </button>
                     </div>
-                    {editingUserId === u.id && (
-                      <div className="space-y-2 rounded-xl bg-slate-50 p-2.5 text-xs border border-slate-200">
-                        <div className="flex flex-wrap items-center gap-2">
+                  </div>
+
+                  {/* Form Sửa đầy đủ thông tin nhân sự & đầu việc đảm nhận */}
+                  {editingUserId === u.id && (
+                    <div className="space-y-3 rounded-xl bg-slate-50 p-3.5 text-xs border border-indigo-200">
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-indigo-950">
+                          Chỉnh sửa hồ sơ: {u.fullName} ({u.email})
+                        </span>
+                        <span className="text-[11px] text-slate-500">ID: {u.id.slice(0, 10)}</span>
+                      </div>
+
+                      <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                        <div>
+                          <label className="block font-semibold text-slate-700 mb-1">Họ và tên</label>
                           <input
                             value={editUserForm.fullName}
                             onChange={(e) => setEditUserForm((p) => ({ ...p, fullName: e.target.value }))}
-                            placeholder="Họ tên"
-                            className="rounded border border-slate-300 bg-white px-2 py-1"
+                            className="w-full rounded border border-slate-300 bg-white px-2 py-1.5"
                           />
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-slate-700 mb-1">SĐT / Zalo</label>
                           <input
                             value={editUserForm.phoneZalo}
                             onChange={(e) => setEditUserForm((p) => ({ ...p, phoneZalo: e.target.value }))}
-                            placeholder="SĐT/Zalo"
-                            className="w-28 rounded border border-slate-300 bg-white px-2 py-1"
+                            className="w-full rounded border border-slate-300 bg-white px-2 py-1.5"
                           />
-                          {isStudent && (
-                            <input
-                              type="number"
-                              value={editUserForm.feeBalanceVnd}
-                              onChange={(e) =>
-                                setEditUserForm((p) => ({ ...p, feeBalanceVnd: Number(e.target.value) }))
-                              }
-                              placeholder="Công nợ VND"
-                              className="w-28 rounded border border-slate-300 bg-white px-2 py-1"
-                            />
-                          )}
                         </div>
-                        <div className="flex flex-wrap items-center gap-3">
-                          {(["ADMIN", "OPERATOR", "STAFF"] as const).map((rCode) => (
-                            <label key={rCode} className="flex items-center gap-1 font-medium cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={editUserForm.roles.includes(rCode)}
-                                onChange={() => toggleEditRole(rCode)}
-                              />
-                              {rCode}
-                            </label>
-                          ))}
-                          <button
-                            onClick={() => handleSaveUserEdit(u.id)}
-                            className="rounded bg-indigo-600 px-3 py-1 font-semibold text-white"
+                        <div>
+                          <label className="block font-semibold text-slate-700 mb-1">Trạng thái</label>
+                          <select
+                            value={editUserForm.status}
+                            onChange={(e) =>
+                              setEditUserForm((p) => ({
+                                ...p,
+                                status: e.target.value as typeof p.status,
+                              }))
+                            }
+                            className="w-full rounded border border-slate-300 bg-white px-2 py-1.5"
                           >
-                            Lưu
-                          </button>
-                          <button
-                            onClick={() => setEditingUserId(null)}
-                            className="rounded border border-slate-300 bg-white px-2 py-1 text-slate-600"
-                          >
-                            Hủy
-                          </button>
+                            <option value="ACTIVE">ACTIVE (Hoạt động)</option>
+                            <option value="ON_LEAVE">ON_LEAVE (Nghỉ phép)</option>
+                            <option value="INACTIVE">INACTIVE (Khóa)</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-slate-700 mb-1">Định mức giờ/tuần</label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={80}
+                            value={editUserForm.weeklyHoursQuota}
+                            onChange={(e) =>
+                              setEditUserForm((p) => ({ ...p, weeklyHoursQuota: Number(e.target.value) }))
+                            }
+                            className="w-full rounded border border-slate-300 bg-white px-2 py-1.5"
+                          />
                         </div>
                       </div>
-                    )}
-                  </div>
+
+                      <div className="flex flex-wrap items-center gap-3">
+                        <span className="font-semibold text-slate-700">Vai trò kiêm nhiệm:</span>
+                        {(["ADMIN", "OPERATOR", "STAFF"] as const).map((rCode) => (
+                          <label key={rCode} className="flex items-center gap-1 font-medium cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={editUserForm.roles.includes(rCode)}
+                              onChange={() => toggleEditRole(rCode)}
+                            />
+                            {rCode}
+                          </label>
+                        ))}
+                      </div>
+
+                      {editUserForm.roles.includes("STAFF") && (
+                        <SearchableCheckList
+                          title="Đầu việc đảm nhận (capable_task_ids)"
+                          placeholder="Tìm đầu việc để gán/gỡ cho nhân sự..."
+                          options={taskOptions}
+                          selectedIds={editUserForm.capableTaskIds}
+                          showCategoryFilter
+                          maxHeightClass="max-h-44"
+                          onToggle={(tid) =>
+                            setEditUserForm((prev) => ({
+                              ...prev,
+                              capableTaskIds: prev.capableTaskIds.includes(tid)
+                                ? prev.capableTaskIds.filter((x) => x !== tid)
+                                : [...prev.capableTaskIds, tid],
+                            }))
+                          }
+                        />
+                      )}
+
+                      <div className="flex items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => handleSaveUserEdit(u.id)}
+                          className="rounded-lg bg-indigo-600 px-4 py-1.5 font-semibold text-white hover:bg-indigo-700"
+                        >
+                          Lưu thay đổi
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingUserId(null)}
+                          className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-slate-600"
+                        >
+                          Hủy
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
                 );
-              })}
+              })
+              )}
             </div>
+
+            {totalPages > 1 && (
+              <div className="flex items-center justify-between border-t border-slate-100 pt-3 text-xs text-slate-600">
+                <span>
+                  Trang {safePage}/{totalPages} • Tổng {filteredUsers.length} tài khoản
+                </span>
+                <div className="flex gap-2">
+                  <button
+                    disabled={safePage <= 1}
+                    onClick={() => setUserPage((p) => Math.max(1, p - 1))}
+                    className="rounded-lg border border-slate-300 px-3 py-1 disabled:opacity-40"
+                  >
+                    Trang trước
+                  </button>
+                  <button
+                    disabled={safePage >= totalPages}
+                    onClick={() => setUserPage((p) => Math.min(totalPages, p + 1))}
+                    className="rounded-lg border border-slate-300 px-3 py-1 disabled:opacity-40"
+                  >
+                    Trang sau
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
+            );
+          })()}
         </div>
       )}
     </div>

@@ -5,6 +5,7 @@ import { apiErrorResponse } from "@/lib/api-error";
 
 const patchTaskSchema = z.object({
   name: z.string().min(2).optional(),
+  category: z.string().trim().min(1).max(80).optional(),
   description: z.string().optional(),
   durationMinutes: z.number().int().min(15).max(300).optional(),
   bufferMinutes: z.number().int().min(0).max(60).optional(),

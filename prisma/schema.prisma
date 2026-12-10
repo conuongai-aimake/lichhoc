@@ -132,6 +132,7 @@ model User {
 model TaskLibrary {
   id                String   @id @default(cuid())
   name              String
+  category          String   @default("Chung")
   description       String   @default("")
   durationMinutes   Int      @map("duration_minutes")
   bufferMinutes     Int      @default(10) @map("buffer_minutes")

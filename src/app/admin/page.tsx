@@ -1,13 +1,24 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Plus, Video, Layers, Briefcase, Settings2, CalendarDays, Trash2, Users, Pencil, BellRing } from "lucide-react";
+import { Plus, Video, Layers, Briefcase, Settings2, CalendarDays, Trash2, Users, Pencil, BellRing, Search } from "lucide-react";
 import { AdminUserDirectory } from "@/components/AdminUserDirectory";
 import { AdminRemindersPanel } from "@/components/AdminRemindersPanel";
+import { SearchableCheckList } from "@/components/SearchableCheckList";
+
+const DEFAULT_TASK_CATEGORIES = [
+  "Onboarding",
+  "Coaching 1:1",
+  "Kỹ thuật / Cài đặt",
+  "Group Workshop",
+  "Vận hành",
+  "Chung",
+];
 
 interface TaskItem {
   id: string;
   name: string;
+  category: string;
   description: string;
   durationMinutes: number;
   bufferMinutes: number;
@@ -68,8 +79,27 @@ export default function AdminPage() {
 
   // Task form
   const [taskName, setTaskName] = useState("");
+  const [taskCategory, setTaskCategory] = useState("Coaching 1:1");
+  const [taskDescription, setTaskDescription] = useState("");
   const [taskDuration, setTaskDuration] = useState(60);
   const [taskBuffer, setTaskBuffer] = useState(15);
+
+  // Tìm kiếm, lọc nhanh theo nhóm/trạng thái & phân trang cho các tab Admin
+  const [taskSearch, setTaskSearch] = useState("");
+  const [taskCatFilter, setTaskCatFilter] = useState("");
+  const [taskPage, setTaskPage] = useState(1);
+
+  const [zoomSearch, setZoomSearch] = useState("");
+  const [zoomTierFilter, setZoomTierFilter] = useState("");
+  const [zoomPage, setZoomPage] = useState(1);
+
+  const [tplSearch, setTplSearch] = useState("");
+  const [tplTierFilter, setTplTierFilter] = useState("");
+  const [tplPage, setTplPage] = useState(1);
+
+  const [evtSearch, setEvtSearch] = useState("");
+  const [evtTypeFilter, setEvtTypeFilter] = useState("");
+  const [evtPage, setEvtPage] = useState(1);
 
   // Zoom form
   const [zoomLabel, setZoomLabel] = useState("");
@@ -108,7 +138,13 @@ export default function AdminPage() {
 
   // Inline Edit states for Task / Zoom / Template / Event cards
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
-  const [editTaskForm, setEditTaskForm] = useState({ name: "", durationMinutes: 60, bufferMinutes: 10 });
+  const [editTaskForm, setEditTaskForm] = useState({
+    name: "",
+    category: "Chung",
+    description: "",
+    durationMinutes: 60,
+    bufferMinutes: 10,
+  });
   const [editingZoomId, setEditingZoomId] = useState<string | null>(null);
   const [editZoomForm, setEditZoomForm] = useState({ label: "", passcode: "", capacityTier: 100 as 100 | 300 | 500 });
   const [editingTplId, setEditingTplId] = useState<string | null>(null);
@@ -267,12 +303,15 @@ export default function AdminPage() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         name: taskName,
+        category: taskCategory.trim() || "Chung",
+        description: taskDescription.trim(),
         durationMinutes: Number(taskDuration),
         bufferMinutes: Number(taskBuffer),
       }),
     });
     if (res.ok) {
       setTaskName("");
+      setTaskDescription("");
       setMessage("Đã thêm đầu việc mới vào Kho việc (FR-01).");
       loadAll();
     } else {
@@ -473,6 +512,32 @@ export default function AdminPage() {
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700">Phân loại danh mục</label>
+              <input
+                list="task-category-suggestions"
+                value={taskCategory}
+                onChange={(e) => setTaskCategory(e.target.value)}
+                placeholder="Chọn hoặc nhập danh mục mới..."
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+              <datalist id="task-category-suggestions">
+                {Array.from(new Set([...DEFAULT_TASK_CATEGORIES, ...tasks.map((t) => t.category || "Chung")])).map(
+                  (c) => (
+                    <option key={c} value={c} />
+                  )
+                )}
+              </datalist>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700">Mô tả ngắn</label>
+              <input
+                value={taskDescription}
+                onChange={(e) => setTaskDescription(e.target.value)}
+                placeholder="Mô tả chi tiết đầu việc (tùy chọn)"
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-medium text-slate-700">Thời lượng (phút)</label>
@@ -502,18 +567,95 @@ export default function AdminPage() {
             </button>
           </form>
 
-          <div className="lg:col-span-2 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <h2 className="font-bold text-slate-900 mb-3">Danh sách Kho đầu việc ({tasks.length})</h2>
+          {(() => {
+            const taskCats = Array.from(new Set(tasks.map((t) => t.category || "Chung"))).sort((a, b) =>
+              a.localeCompare(b, "vi")
+            );
+            const q = taskSearch.trim().toLowerCase();
+            const filteredTasks = tasks.filter((t) => {
+              const cat = t.category || "Chung";
+              if (taskCatFilter && cat !== taskCatFilter) return false;
+              if (!q) return true;
+              return (
+                t.name.toLowerCase().includes(q) ||
+                (t.description ?? "").toLowerCase().includes(q) ||
+                cat.toLowerCase().includes(q)
+              );
+            });
+            const perPage = 8;
+            const totalPages = Math.max(1, Math.ceil(filteredTasks.length / perPage));
+            const safePage = Math.min(taskPage, totalPages);
+            const pagedTasks = filteredTasks.slice((safePage - 1) * perPage, safePage * perPage);
+
+            return (
+          <div className="lg:col-span-2 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-bold text-slate-900">
+                Danh sách Kho đầu việc ({filteredTasks.length}/{tasks.length})
+              </h2>
+              <div className="relative min-w-[200px] flex-1 max-w-xs">
+                <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-2" />
+                <input
+                  value={taskSearch}
+                  onChange={(e) => {
+                    setTaskSearch(e.target.value);
+                    setTaskPage(1);
+                  }}
+                  placeholder="Tìm đầu việc, mô tả, danh mục..."
+                  className="w-full rounded-lg border border-slate-300 pl-8 pr-3 py-1 text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => {
+                  setTaskCatFilter("");
+                  setTaskPage(1);
+                }}
+                className={`rounded-full px-2.5 py-0.5 font-semibold transition ${
+                  taskCatFilter === ""
+                    ? "bg-indigo-600 text-white"
+                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                }`}
+              >
+                Tất cả ({tasks.length})
+              </button>
+              {taskCats.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => {
+                    setTaskCatFilter(cat === taskCatFilter ? "" : cat);
+                    setTaskPage(1);
+                  }}
+                  className={`rounded-full px-2.5 py-0.5 font-semibold transition ${
+                    taskCatFilter === cat
+                      ? "bg-indigo-600 text-white"
+                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                  }`}
+                >
+                  {cat} ({tasks.filter((t) => (t.category || "Chung") === cat).length})
+                </button>
+              ))}
+            </div>
+
             <div className="divide-y divide-slate-100">
-              {tasks.length === 0 ? (
-                <p className="py-6 text-sm text-slate-500">Chưa có đầu việc nào (chạy seed hoặc tạo mới).</p>
+              {pagedTasks.length === 0 ? (
+                <p className="py-6 text-sm text-slate-500">Không có đầu việc nào khớp bộ lọc.</p>
               ) : (
-                tasks.map((t) => (
+                pagedTasks.map((t) => (
                   <div key={t.id} className="py-3 space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
-                        <div className="font-semibold text-sm text-slate-900">{t.name}</div>
-                        <div className="text-xs text-slate-500">{t.description || "Đầu việc chuẩn"}</div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded-md bg-purple-50 border border-purple-200 px-2 py-0.5 text-[10px] font-bold text-purple-700">
+                            {t.category || "Chung"}
+                          </span>
+                          <span className="font-semibold text-sm text-slate-900">{t.name}</span>
+                        </div>
+                        <div className="text-xs text-slate-500 mt-0.5">{t.description || "Đầu việc chuẩn"}</div>
                       </div>
                       <div className="flex items-center gap-2 text-xs">
                         <span className="rounded-full bg-indigo-50 px-2.5 py-1 font-semibold text-indigo-700">
@@ -527,6 +669,8 @@ export default function AdminPage() {
                             setEditingTaskId(t.id);
                             setEditTaskForm({
                               name: t.name,
+                              category: t.category || "Chung",
+                              description: t.description || "",
                               durationMinutes: t.durationMinutes,
                               bufferMinutes: t.bufferMinutes,
                             });
@@ -544,47 +688,93 @@ export default function AdminPage() {
                       </div>
                     </div>
                     {editingTaskId === t.id && (
-                      <div className="flex flex-wrap items-center gap-2 rounded-xl bg-slate-50 p-2.5 text-xs">
+                      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4 rounded-xl bg-slate-50 p-3 text-xs border border-indigo-200">
                         <input
                           value={editTaskForm.name}
                           onChange={(e) => setEditTaskForm((p) => ({ ...p, name: e.target.value }))}
-                          className="flex-1 min-w-[160px] rounded border border-slate-300 bg-white px-2 py-1"
+                          placeholder="Tên đầu việc"
+                          className="sm:col-span-2 rounded border border-slate-300 bg-white px-2 py-1.5"
                         />
                         <input
-                          type="number"
-                          value={editTaskForm.durationMinutes}
-                          onChange={(e) =>
-                            setEditTaskForm((p) => ({ ...p, durationMinutes: Number(e.target.value) }))
-                          }
-                          className="w-20 rounded border border-slate-300 bg-white px-2 py-1"
+                          list="task-category-suggestions"
+                          value={editTaskForm.category}
+                          onChange={(e) => setEditTaskForm((p) => ({ ...p, category: e.target.value }))}
+                          placeholder="Danh mục"
+                          className="rounded border border-slate-300 bg-white px-2 py-1.5"
                         />
+                        <div className="flex gap-1.5">
+                          <input
+                            type="number"
+                            value={editTaskForm.durationMinutes}
+                            onChange={(e) =>
+                              setEditTaskForm((p) => ({ ...p, durationMinutes: Number(e.target.value) }))
+                            }
+                            title="Thời lượng (phút)"
+                            className="w-1/2 rounded border border-slate-300 bg-white px-2 py-1.5"
+                          />
+                          <input
+                            type="number"
+                            value={editTaskForm.bufferMinutes}
+                            onChange={(e) =>
+                              setEditTaskForm((p) => ({ ...p, bufferMinutes: Number(e.target.value) }))
+                            }
+                            title="Đệm (phút)"
+                            className="w-1/2 rounded border border-slate-300 bg-white px-2 py-1.5"
+                          />
+                        </div>
                         <input
-                          type="number"
-                          value={editTaskForm.bufferMinutes}
-                          onChange={(e) =>
-                            setEditTaskForm((p) => ({ ...p, bufferMinutes: Number(e.target.value) }))
-                          }
-                          className="w-20 rounded border border-slate-300 bg-white px-2 py-1"
+                          value={editTaskForm.description}
+                          onChange={(e) => setEditTaskForm((p) => ({ ...p, description: e.target.value }))}
+                          placeholder="Mô tả ngắn"
+                          className="sm:col-span-2 rounded border border-slate-300 bg-white px-2 py-1.5"
                         />
-                        <button
-                          onClick={() => handleSaveTaskEdit(t.id)}
-                          className="rounded bg-indigo-600 px-3 py-1 font-semibold text-white"
-                        >
-                          Lưu
-                        </button>
-                        <button
-                          onClick={() => setEditingTaskId(null)}
-                          className="rounded border border-slate-300 bg-white px-2.5 py-1 text-slate-600"
-                        >
-                          Hủy
-                        </button>
+                        <div className="sm:col-span-2 flex items-center gap-2">
+                          <button
+                            onClick={() => handleSaveTaskEdit(t.id)}
+                            className="rounded-lg bg-indigo-600 px-3.5 py-1.5 font-semibold text-white"
+                          >
+                            Lưu
+                          </button>
+                          <button
+                            onClick={() => setEditingTaskId(null)}
+                            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-slate-600"
+                          >
+                            Hủy
+                          </button>
+                        </div>
                       </div>
                     )}
                   </div>
                 ))
               )}
             </div>
+
+            {totalPages > 1 && (
+              <div className="flex items-center justify-between border-t border-slate-100 pt-3 text-xs text-slate-600">
+                <span>
+                  Trang {safePage}/{totalPages} • Tổng {filteredTasks.length} đầu việc
+                </span>
+                <div className="flex gap-2">
+                  <button
+                    disabled={safePage <= 1}
+                    onClick={() => setTaskPage((p) => Math.max(1, p - 1))}
+                    className="rounded-lg border border-slate-300 px-3 py-1 disabled:opacity-40"
+                  >
+                    Trang trước
+                  </button>
+                  <button
+                    disabled={safePage >= totalPages}
+                    onClick={() => setTaskPage((p) => Math.min(totalPages, p + 1))}
+                    className="rounded-lg border border-slate-300 px-3 py-1 disabled:opacity-40"
+                  >
+                    Trang sau
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
+            );
+          })()}
         </div>
       )}
 
@@ -678,10 +868,63 @@ export default function AdminPage() {
               </button>
             </form>
 
-            <div className="lg:col-span-2 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-              <h2 className="font-bold text-slate-900 mb-3">Kho Link One Zoom ({rooms.length})</h2>
+            {(() => {
+              const q = zoomSearch.trim().toLowerCase();
+              const filteredRooms = rooms.filter((r) => {
+                if (zoomTierFilter && String(r.capacityTier) !== zoomTierFilter) return false;
+                if (!q) return true;
+                return r.label.toLowerCase().includes(q) || r.meetingId.toLowerCase().includes(q);
+              });
+              const perPage = 8;
+              const totalPages = Math.max(1, Math.ceil(filteredRooms.length / perPage));
+              const safePage = Math.min(zoomPage, totalPages);
+              const pagedRooms = filteredRooms.slice((safePage - 1) * perPage, safePage * perPage);
+
+              return (
+            <div className="lg:col-span-2 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-bold text-slate-900">
+                  Kho Link One Zoom ({filteredRooms.length}/{rooms.length})
+                </h2>
+                <div className="relative min-w-[180px] flex-1 max-w-xs">
+                  <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-2" />
+                  <input
+                    value={zoomSearch}
+                    onChange={(e) => {
+                      setZoomSearch(e.target.value);
+                      setZoomPage(1);
+                    }}
+                    placeholder="Tìm tên phòng, Meeting ID..."
+                    className="w-full rounded-lg border border-slate-300 pl-8 pr-3 py-1 text-xs"
+                  />
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1.5 text-[11px]">
+                {[
+                  { id: "", label: "Tất cả" },
+                  { id: "100", label: "Tier 100" },
+                  { id: "300", label: "Tier 300" },
+                  { id: "500", label: "Tier 500" },
+                ].map((tier) => (
+                  <button
+                    key={tier.id}
+                    type="button"
+                    onClick={() => {
+                      setZoomTierFilter(tier.id);
+                      setZoomPage(1);
+                    }}
+                    className={`rounded-full px-2.5 py-0.5 font-semibold transition ${
+                      zoomTierFilter === tier.id
+                        ? "bg-indigo-600 text-white"
+                        : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                    }`}
+                  >
+                    {tier.label}
+                  </button>
+                ))}
+              </div>
               <div className="divide-y divide-slate-100">
-                {rooms.map((r) => (
+                {pagedRooms.map((r) => (
                   <div key={r.id} className="py-3 text-sm space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
@@ -758,7 +1001,32 @@ export default function AdminPage() {
                   </div>
                 ))}
               </div>
+              {totalPages > 1 && (
+                <div className="flex items-center justify-between border-t border-slate-100 pt-3 text-xs text-slate-600">
+                  <span>
+                    Trang {safePage}/{totalPages} • Tổng {filteredRooms.length} phòng
+                  </span>
+                  <div className="flex gap-2">
+                    <button
+                      disabled={safePage <= 1}
+                      onClick={() => setZoomPage((p) => Math.max(1, p - 1))}
+                      className="rounded-lg border border-slate-300 px-3 py-1 disabled:opacity-40"
+                    >
+                      Trang trước
+                    </button>
+                    <button
+                      disabled={safePage >= totalPages}
+                      onClick={() => setZoomPage((p) => Math.min(totalPages, p + 1))}
+                      className="rounded-lg border border-slate-300 px-3 py-1 disabled:opacity-40"
+                    >
+                      Trang sau
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
+              );
+            })()}
           </div>
         </div>
       )}
@@ -917,14 +1185,13 @@ export default function AdminPage() {
                     </select>
                   </div>
 
-                  {/* Chọn nhiều đầu việc cho mỗi buổi */}
+                  {/* Chọn nhiều đầu việc cho mỗi buổi (có tìm kiếm & lọc danh mục) */}
                   <div className="space-y-1 pt-1">
                     <div className="flex items-center justify-between text-[11px] text-slate-600">
                       <span className="font-semibold">
-                        Đầu việc ({s.taskIds.length} đã chọn)
+                        Tổng thời lượng dự kiến:
                       </span>
                       <span className="font-semibold text-indigo-700">
-                        Tổng:{" "}
                         {s.executionType === "SEQUENTIAL"
                           ? s.taskIds.reduce(
                               (sum, id) =>
@@ -940,37 +1207,20 @@ export default function AdminPage() {
                         phút
                       </span>
                     </div>
-                    <div className="space-y-1 rounded border border-slate-200 bg-white p-1.5 max-h-32 overflow-y-auto">
-                      {tasks.map((t) => {
-                        const orderIndex = s.taskIds.indexOf(t.id);
-                        const checked = orderIndex !== -1;
-                        return (
-                          <label
-                            key={t.id}
-                            className={`flex items-center justify-between gap-2 rounded px-1.5 py-1 text-[11px] cursor-pointer transition ${
-                              checked ? "bg-indigo-50 text-indigo-900 font-medium" : "hover:bg-slate-50 text-slate-700"
-                            }`}
-                          >
-                            <span className="flex items-center gap-1.5">
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                onChange={() => toggleSessionTask(idx, t.id)}
-                              />
-                              {checked && (
-                                <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-indigo-600 text-[9px] font-bold text-white">
-                                  {orderIndex + 1}
-                                </span>
-                              )}
-                              <span>{t.name}</span>
-                            </span>
-                            <span className="shrink-0 text-[10px] text-slate-500">
-                              {t.durationMinutes}p
-                            </span>
-                          </label>
-                        );
-                      })}
-                    </div>
+                    <SearchableCheckList
+                      title="Đầu việc của buổi"
+                      placeholder="Tìm đầu việc theo tên hoặc danh mục..."
+                      options={tasks.map((t) => ({
+                        id: t.id,
+                        label: t.name,
+                        category: t.category || "Chung",
+                        subtitle: `${t.durationMinutes}p`,
+                      }))}
+                      selectedIds={s.taskIds}
+                      showCategoryFilter
+                      maxHeightClass="max-h-36"
+                      onToggle={(tid) => toggleSessionTask(idx, tid)}
+                    />
                   </div>
                 </div>
               ))}
@@ -981,13 +1231,66 @@ export default function AdminPage() {
             </button>
           </form>
 
-          <div className="lg:col-span-2 grid gap-4 md:grid-cols-2 content-start">
-            {templates.length === 0 ? (
-              <div className="rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-500">
-                Chưa có Program Template. Hãy tạo mới bên trái hoặc chạy `pnpm db:seed`.
+          {(() => {
+            const q = tplSearch.trim().toLowerCase();
+            const filteredTpls = templates.filter((tpl) => {
+              if (tplTierFilter && tpl.tier !== tplTierFilter) return false;
+              if (!q) return true;
+              return tpl.name.toLowerCase().includes(q) || tpl.tier.toLowerCase().includes(q);
+            });
+            const perPage = 6;
+            const totalPages = Math.max(1, Math.ceil(filteredTpls.length / perPage));
+            const safePage = Math.min(tplPage, totalPages);
+            const pagedTpls = filteredTpls.slice((safePage - 1) * perPage, safePage * perPage);
+
+            return (
+          <div className="lg:col-span-2 space-y-4 content-start">
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-bold text-slate-900 text-sm">
+                  Danh sách Program Templates ({filteredTpls.length}/{templates.length})
+                </h2>
+                <div className="relative min-w-[180px] flex-1 max-w-xs">
+                  <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-2" />
+                  <input
+                    value={tplSearch}
+                    onChange={(e) => {
+                      setTplSearch(e.target.value);
+                      setTplPage(1);
+                    }}
+                    placeholder="Tìm tên gói..."
+                    className="w-full rounded-lg border border-slate-300 pl-8 pr-3 py-1 text-xs"
+                  />
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1.5 text-[11px]">
+                {["", "COMMUNITY", "PRO", "ELITE", "COACHING", "ONBOARDING"].map((tier) => (
+                  <button
+                    key={tier}
+                    type="button"
+                    onClick={() => {
+                      setTplTierFilter(tier);
+                      setTplPage(1);
+                    }}
+                    className={`rounded-full px-2.5 py-0.5 font-semibold transition ${
+                      tplTierFilter === tier
+                        ? "bg-indigo-600 text-white"
+                        : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                    }`}
+                  >
+                    {tier || "Tất cả"}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-2">
+            {pagedTpls.length === 0 ? (
+              <div className="md:col-span-2 rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-500">
+                Không có Program Template nào khớp bộ lọc.
               </div>
             ) : (
-              templates.map((tpl) => (
+              pagedTpls.map((tpl) => (
                 <div key={tpl.id} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-2">
                   <div className="flex items-start justify-between gap-2">
                     <h3 className="font-bold text-slate-900">{tpl.name}</h3>
@@ -1084,7 +1387,33 @@ export default function AdminPage() {
                 </div>
               ))
             )}
+            </div>
+            {totalPages > 1 && (
+              <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs text-slate-600">
+                <span>
+                  Trang {safePage}/{totalPages} • Tổng {filteredTpls.length} gói
+                </span>
+                <div className="flex gap-2">
+                  <button
+                    disabled={safePage <= 1}
+                    onClick={() => setTplPage((p) => Math.max(1, p - 1))}
+                    className="rounded-lg border border-slate-300 px-3 py-1 disabled:opacity-40"
+                  >
+                    Trang trước
+                  </button>
+                  <button
+                    disabled={safePage >= totalPages}
+                    onClick={() => setTplPage((p) => Math.min(totalPages, p + 1))}
+                    className="rounded-lg border border-slate-300 px-3 py-1 disabled:opacity-40"
+                  >
+                    Trang sau
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
+            );
+          })()}
         </div>
       )}
 
@@ -1165,85 +1494,110 @@ export default function AdminPage() {
               ))}
             </div>
 
-            {/* Chọn nhiều đầu việc mặc định từ Kho đầu việc */}
-            <div className="space-y-1 pt-1 border-t border-slate-100">
-              <div className="text-xs font-semibold text-slate-700">
-                Đầu việc mặc định từ Kho việc ({evtTaskIds.length} đã chọn)
-              </div>
-              <div className="space-y-1 rounded-lg border border-slate-200 bg-slate-50 p-2 max-h-32 overflow-y-auto">
-                {tasks.map((t) => {
-                  const idx = evtTaskIds.indexOf(t.id);
-                  const checked = idx !== -1;
-                  return (
-                    <label
-                      key={t.id}
-                      className={`flex items-center justify-between gap-2 rounded px-2 py-1 text-[11px] cursor-pointer ${
-                        checked ? "bg-indigo-50 text-indigo-900 font-medium" : "text-slate-700 hover:bg-white"
-                      }`}
-                    >
-                      <span className="flex items-center gap-1.5">
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() =>
-                            setEvtTaskIds((prev) =>
-                              prev.includes(t.id) ? prev.filter((id) => id !== t.id) : [...prev, t.id]
-                            )
-                          }
-                        />
-                        {checked && (
-                          <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-indigo-600 text-[9px] font-bold text-white">
-                            {idx + 1}
-                          </span>
-                        )}
-                        <span>{t.name}</span>
-                      </span>
-                      <span className="text-[10px] text-slate-500">{t.durationMinutes}p</span>
-                    </label>
-                  );
-                })}
-              </div>
+            {/* Chọn nhiều đầu việc mặc định từ Kho đầu việc (có tìm kiếm & lọc danh mục) */}
+            <div className="pt-1 border-t border-slate-100">
+              <SearchableCheckList
+                title="Đầu việc mặc định từ Kho việc"
+                placeholder="Tìm đầu việc theo tên hoặc danh mục..."
+                options={tasks.map((t) => ({
+                  id: t.id,
+                  label: t.name,
+                  category: t.category || "Chung",
+                  subtitle: `${t.durationMinutes}p`,
+                }))}
+                selectedIds={evtTaskIds}
+                showCategoryFilter
+                maxHeightClass="max-h-36"
+                onToggle={(tid) =>
+                  setEvtTaskIds((prev) =>
+                    prev.includes(tid) ? prev.filter((id) => id !== tid) : [...prev, tid]
+                  )
+                }
+              />
             </div>
 
-            {/* Chọn Giảng viên phụ trách ca sẵn có */}
-            <div className="space-y-1">
-              <div className="text-xs font-semibold text-slate-700">
-                Giảng viên phụ trách ({evtTrainerIds.length})
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {staffOptions.map((st) => {
-                  const active = evtTrainerIds.includes(st.id);
-                  return (
-                    <button
-                      type="button"
-                      key={st.id}
-                      onClick={() =>
-                        setEvtTrainerIds((prev) =>
-                          prev.includes(st.id) ? prev.filter((id) => id !== st.id) : [...prev, st.id]
-                        )
-                      }
-                      className={`rounded-full px-2.5 py-1 text-[11px] font-semibold border transition ${
-                        active
-                          ? "bg-indigo-600 text-white border-indigo-600"
-                          : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
-                      }`}
-                    >
-                      {st.fullName}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+            {/* Chọn Giảng viên phụ trách ca sẵn có (có tìm kiếm) */}
+            <SearchableCheckList
+              title="Giảng viên phụ trách"
+              placeholder="Tìm tên Giảng viên / Staff..."
+              options={staffOptions.map((st) => ({
+                id: st.id,
+                label: st.fullName,
+              }))}
+              selectedIds={evtTrainerIds}
+              maxHeightClass="max-h-32"
+              onToggle={(sid) =>
+                setEvtTrainerIds((prev) =>
+                  prev.includes(sid) ? prev.filter((id) => id !== sid) : [...prev, sid]
+                )
+              }
+            />
 
             <button className="w-full rounded-lg bg-indigo-600 py-2 text-sm font-semibold text-white hover:bg-indigo-700">
               Lưu sự kiện
             </button>
           </form>
 
-          <div className="lg:col-span-2 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <h2 className="font-bold text-slate-900 mb-3">Danh sách Master Events ({events.length})</h2>
+          {(() => {
+            const q = evtSearch.trim().toLowerCase();
+            const filteredEvents = events.filter((ev) => {
+              if (evtTypeFilter && ev.eventType !== evtTypeFilter) return false;
+              if (!q) return true;
+              return (
+                ev.title.toLowerCase().includes(q) ||
+                (ev.zoom?.label ?? "").toLowerCase().includes(q) ||
+                (ev.trainers ?? []).some((tr) => tr.fullName.toLowerCase().includes(q))
+              );
+            });
+            const perPage = 8;
+            const totalPages = Math.max(1, Math.ceil(filteredEvents.length / perPage));
+            const safePage = Math.min(evtPage, totalPages);
+            const pagedEvents = filteredEvents.slice((safePage - 1) * perPage, safePage * perPage);
+
+            return (
+          <div className="lg:col-span-2 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-bold text-slate-900">
+                Danh sách Master Events ({filteredEvents.length}/{events.length})
+              </h2>
+              <div className="relative min-w-[180px] flex-1 max-w-xs">
+                <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-2" />
+                <input
+                  value={evtSearch}
+                  onChange={(e) => {
+                    setEvtSearch(e.target.value);
+                    setEvtPage(1);
+                  }}
+                  placeholder="Tìm sự kiện, giảng viên, phòng Zoom..."
+                  className="w-full rounded-lg border border-slate-300 pl-8 pr-3 py-1 text-xs"
+                />
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-1.5 text-[11px]">
+              {[
+                { id: "", label: "Tất cả" },
+                { id: "GROUP_RECURRING", label: "Group hàng tuần" },
+                { id: "COHORT_EVENT", label: "Sự kiện Cohort" },
+              ].map((et) => (
+                <button
+                  key={et.id}
+                  type="button"
+                  onClick={() => {
+                    setEvtTypeFilter(et.id);
+                    setEvtPage(1);
+                  }}
+                  className={`rounded-full px-2.5 py-0.5 font-semibold transition ${
+                    evtTypeFilter === et.id
+                      ? "bg-indigo-600 text-white"
+                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                  }`}
+                >
+                  {et.label}
+                </button>
+              ))}
+            </div>
             <div className="divide-y divide-slate-100">
-              {events.map((ev) => (
+              {pagedEvents.map((ev) => (
                 <div key={ev.id} className="py-3 flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <div className="font-semibold text-sm text-slate-900">{ev.title}</div>
@@ -1326,7 +1680,32 @@ export default function AdminPage() {
                 </div>
               ))}
             </div>
+            {totalPages > 1 && (
+              <div className="flex items-center justify-between border-t border-slate-100 pt-3 text-xs text-slate-600">
+                <span>
+                  Trang {safePage}/{totalPages} • Tổng {filteredEvents.length} sự kiện
+                </span>
+                <div className="flex gap-2">
+                  <button
+                    disabled={safePage <= 1}
+                    onClick={() => setEvtPage((p) => Math.max(1, p - 1))}
+                    className="rounded-lg border border-slate-300 px-3 py-1 disabled:opacity-40"
+                  >
+                    Trang trước
+                  </button>
+                  <button
+                    disabled={safePage >= totalPages}
+                    onClick={() => setEvtPage((p) => Math.min(totalPages, p + 1))}
+                    className="rounded-lg border border-slate-300 px-3 py-1 disabled:opacity-40"
+                  >
+                    Trang sau
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
+            );
+          })()}
         </div>
       )}
     </div>
