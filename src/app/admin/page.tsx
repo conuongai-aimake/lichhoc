@@ -49,6 +49,8 @@ interface MasterEventItem {
   startTimeUtc: string;
   endTimeUtc: string;
   maxCapacity: number;
+  tasks?: Array<{ id: string; name: string; durationMinutes: number }>;
+  trainers?: Array<{ id: string; fullName: string }>;
   zoom?: { label: string } | null;
   _count?: { bookedSessions: number };
 }
@@ -60,6 +62,7 @@ export default function AdminPage() {
   const [maxConcurrentZoom, setMaxConcurrentZoom] = useState<number>(5);
   const [templates, setTemplates] = useState<ProgramTemplate[]>([]);
   const [events, setEvents] = useState<MasterEventItem[]>([]);
+  const [staffOptions, setStaffOptions] = useState<Array<{ id: string; fullName: string }>>([]);
   const [message, setMessage] = useState<string>("");
 
   // Task form
@@ -99,14 +102,17 @@ export default function AdminPage() {
   const [evtZoomId, setEvtZoomId] = useState("");
   const [evtCapacity, setEvtCapacity] = useState(30);
   const [evtTiers, setEvtTiers] = useState<string[]>(["PRO", "ELITE"]);
+  const [evtTaskIds, setEvtTaskIds] = useState<string[]>([]);
+  const [evtTrainerIds, setEvtTrainerIds] = useState<string[]>([]);
 
   async function loadAll() {
     try {
-      const [tRes, zRes, tplRes, evtRes] = await Promise.all([
+      const [tRes, zRes, tplRes, evtRes, staffRes] = await Promise.all([
         fetch("/api/tasks").then((r) => r.json()),
         fetch("/api/zoom-pool").then((r) => r.json()),
         fetch("/api/templates").then((r) => r.json()),
         fetch("/api/master-events").then((r) => r.json()),
+        fetch("/api/staff").then((r) => r.json()),
       ]);
       if (tRes.tasks) {
         setTasks(tRes.tasks);
@@ -120,6 +126,7 @@ export default function AdminPage() {
       if (zRes.maxConcurrentZoom) setMaxConcurrentZoom(zRes.maxConcurrentZoom);
       if (tplRes.templates) setTemplates(tplRes.templates);
       if (evtRes.events) setEvents(evtRes.events);
+      if (staffRes.staff) setStaffOptions(staffRes.staff);
     } catch {
       setMessage("Chưa kết nối PostgreSQL — hãy cấu hình DATABASE_URL và chạy prisma db push + db:seed.");
     }
@@ -231,6 +238,8 @@ export default function AdminPage() {
         title: evtTitle,
         eventType: evtType,
         allowedTiers: evtTiers,
+        taskIds: evtTaskIds,
+        trainerIds: evtTrainerIds,
         startTimeUtc: new Date(evtStart).toISOString(),
         endTimeUtc: new Date(evtEnd).toISOString(),
         zoomId: evtZoomId || undefined,
@@ -239,7 +248,9 @@ export default function AdminPage() {
     });
     if (res.ok) {
       setEvtTitle("");
-      setMessage("Đã tạo Sự kiện định kỳ / Group Coaching mới.");
+      setEvtTaskIds([]);
+      setEvtTrainerIds([]);
+      setMessage("Đã tạo Sự kiện định kỳ kèm Đầu việc mặc định & đồng bộ lên Lịch chung.");
       loadAll();
     } else {
       const err = await res.json();
@@ -832,6 +843,77 @@ export default function AdminPage() {
                 </label>
               ))}
             </div>
+
+            {/* Chọn nhiều đầu việc mặc định từ Kho đầu việc */}
+            <div className="space-y-1 pt-1 border-t border-slate-100">
+              <div className="text-xs font-semibold text-slate-700">
+                Đầu việc mặc định từ Kho việc ({evtTaskIds.length} đã chọn)
+              </div>
+              <div className="space-y-1 rounded-lg border border-slate-200 bg-slate-50 p-2 max-h-32 overflow-y-auto">
+                {tasks.map((t) => {
+                  const idx = evtTaskIds.indexOf(t.id);
+                  const checked = idx !== -1;
+                  return (
+                    <label
+                      key={t.id}
+                      className={`flex items-center justify-between gap-2 rounded px-2 py-1 text-[11px] cursor-pointer ${
+                        checked ? "bg-indigo-50 text-indigo-900 font-medium" : "text-slate-700 hover:bg-white"
+                      }`}
+                    >
+                      <span className="flex items-center gap-1.5">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setEvtTaskIds((prev) =>
+                              prev.includes(t.id) ? prev.filter((id) => id !== t.id) : [...prev, t.id]
+                            )
+                          }
+                        />
+                        {checked && (
+                          <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-indigo-600 text-[9px] font-bold text-white">
+                            {idx + 1}
+                          </span>
+                        )}
+                        <span>{t.name}</span>
+                      </span>
+                      <span className="text-[10px] text-slate-500">{t.durationMinutes}p</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Chọn Giảng viên phụ trách ca sẵn có */}
+            <div className="space-y-1">
+              <div className="text-xs font-semibold text-slate-700">
+                Giảng viên phụ trách ({evtTrainerIds.length})
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {staffOptions.map((st) => {
+                  const active = evtTrainerIds.includes(st.id);
+                  return (
+                    <button
+                      type="button"
+                      key={st.id}
+                      onClick={() =>
+                        setEvtTrainerIds((prev) =>
+                          prev.includes(st.id) ? prev.filter((id) => id !== st.id) : [...prev, st.id]
+                        )
+                      }
+                      className={`rounded-full px-2.5 py-1 text-[11px] font-semibold border transition ${
+                        active
+                          ? "bg-indigo-600 text-white border-indigo-600"
+                          : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
+                      }`}
+                    >
+                      {st.fullName}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             <button className="w-full rounded-lg bg-indigo-600 py-2 text-sm font-semibold text-white hover:bg-indigo-700">
               Lưu sự kiện
             </button>
@@ -848,6 +930,23 @@ export default function AdminPage() {
                       {new Date(ev.startTimeUtc).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" })}{" "}
                       (GMT+7) • {ev.zoom?.label ?? "Chưa gán Zoom"}
                     </div>
+                    {ev.tasks && ev.tasks.length > 0 && (
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        {ev.tasks.map((t, i) => (
+                          <span
+                            key={t.id}
+                            className="rounded bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700"
+                          >
+                            {i + 1}. {t.name} ({t.durationMinutes}p)
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    {ev.trainers && ev.trainers.length > 0 && (
+                      <div className="mt-1 text-[11px] text-slate-600">
+                        GV: {ev.trainers.map((tr) => tr.fullName).join(", ")}
+                      </div>
+                    )}
                   </div>
                   <div className="flex items-center gap-2 text-xs">
                     <span className="rounded-full bg-purple-50 px-2.5 py-0.5 font-semibold text-purple-700">

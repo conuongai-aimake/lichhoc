@@ -216,6 +216,7 @@ model MasterEvent {
   allowedTiers Json?           @map("allowed_tiers")
   startTimeUtc DateTime        @map("start_time_utc")
   endTimeUtc   DateTime        @map("end_time_utc")
+  taskIds      Json?           @map("task_ids")
   trainerIds   Json?           @map("trainer_ids")
   zoomId       String?         @map("zoom_id")
   maxCapacity  Int             @default(30) @map("max_capacity")

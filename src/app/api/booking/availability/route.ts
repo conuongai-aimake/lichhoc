@@ -54,34 +54,62 @@ export async function POST(req: Request) {
     const winEnd = new Date(windowEndUtc);
 
     // Branch A: GROUP_RECURRING -> list open master_events with capacity < max_capacity
+    // kèm theo danh sách đầu việc mặc định (taskIds) & giảng viên phụ trách (trainerIds) của ca sẵn có
     if (tplSession.sessionMode === "GROUP_RECURRING") {
-      const groupEvents = await prisma.masterEvent.findMany({
-        where: {
-          eventType: "GROUP_RECURRING",
-          startTimeUtc: { gte: winStart, lte: winEnd },
-        },
-        include: {
-          zoom: { select: { id: true, label: true } },
-          _count: { select: { bookedSessions: true } },
-        },
-        orderBy: { startTimeUtc: "asc" },
-      });
+      const [groupEvents, allTasks, allStaff] = await Promise.all([
+        prisma.masterEvent.findMany({
+          where: {
+            eventType: "GROUP_RECURRING",
+            startTimeUtc: { gte: winStart, lte: winEnd },
+          },
+          include: {
+            zoom: { select: { id: true, label: true } },
+            _count: { select: { bookedSessions: true } },
+          },
+          orderBy: { startTimeUtc: "asc" },
+        }),
+        prisma.taskLibrary.findMany({ select: { id: true, name: true } }),
+        prisma.user.findMany({ where: { role: "STAFF" }, select: { id: true, fullName: true } }),
+      ]);
+
+      const taskNameMap = new Map(allTasks.map((t) => [t.id, t.name]));
+      const staffNameMap = new Map(allStaff.map((s) => [s.id, s.fullName]));
+      const fallbackTaskIds = Array.isArray(tplSession.taskIds) ? (tplSession.taskIds as string[]) : [];
 
       const availableGroupSlots = groupEvents
         .filter((evt) => {
           const allowed = Array.isArray(evt.allowedTiers) ? (evt.allowedTiers as string[]) : [];
           return allowed.includes(enrollment.template.tier) && evt._count.bookedSessions < evt.maxCapacity;
         })
-        .map((evt) => ({
-          masterEventId: evt.id,
-          title: evt.title,
-          startUtc: evt.startTimeUtc.toISOString(),
-          endUtc: evt.endTimeUtc.toISOString(),
-          zoomId: evt.zoom?.id ?? null,
-          zoomLabel: evt.zoom?.label ?? "Chưa gắn phòng",
-          seatsRemaining: evt.maxCapacity - evt._count.bookedSessions,
-          maxCapacity: evt.maxCapacity,
-        }));
+        .map((evt) => {
+          const eventTaskIds =
+            Array.isArray(evt.taskIds) && (evt.taskIds as string[]).length > 0
+              ? (evt.taskIds as string[])
+              : fallbackTaskIds;
+          const eventTrainerIds = Array.isArray(evt.trainerIds) ? (evt.trainerIds as string[]) : [];
+          const primaryTrainerId = eventTrainerIds[0];
+
+          return {
+            masterEventId: evt.id,
+            title: evt.title,
+            startUtc: evt.startTimeUtc.toISOString(),
+            endUtc: evt.endTimeUtc.toISOString(),
+            zoomId: evt.zoom?.id ?? null,
+            zoomLabel: evt.zoom?.label ?? "Chưa gắn phòng",
+            seatsRemaining: evt.maxCapacity - evt._count.bookedSessions,
+            maxCapacity: evt.maxCapacity,
+            taskNames: eventTaskIds.map((id) => taskNameMap.get(id)).filter(Boolean),
+            assignments: primaryTrainerId
+              ? eventTaskIds.map((taskId) => ({
+                  taskId,
+                  staffId: primaryTrainerId,
+                  staffName: staffNameMap.get(primaryTrainerId) ?? "Giảng viên",
+                  startUtc: evt.startTimeUtc.toISOString(),
+                  endUtc: evt.endTimeUtc.toISOString(),
+                }))
+              : [],
+          };
+        });
 
       return NextResponse.json({
         mode: "GROUP_RECURRING",

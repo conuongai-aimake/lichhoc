@@ -5,6 +5,8 @@
 - **Chuyển cơ sở dữ liệu về thẳng Cloudflare D1** (`@prisma/adapter-d1` + binding `env.DB`, SQLite local cho dev, migration SQL tại `migrations/0001_init_d1.sql`, ghi nhận tại `docs/adr/0002-cloudflare-d1-database.md`).
 - **Bỏ cơ chế auto-complete sau 24 giờ**: Mọi phiên quá giờ kết thúc chuyển sang `PENDING_CONFIRMATION` (Chờ xác nhận) bắt buộc Giảng viên (hoặc Admin xác nhận thay) bấm `[Xác nhận Hoàn thành]`.
 ### Added
+- **Liên kết Kho đầu việc với Sự kiện định kỳ (`master_events.task_ids`)**: Cho phép chọn nhiều đầu việc mặc định & giảng viên phụ trách cho các ca Group/Cohort sẵn có (kèm migration D1 `0003_master_event_tasks.sql`), tự động gắn vào buổi học khi học viên đặt ca `GROUP_RECURRING` và đồng bộ mô tả đầu việc lên **Freedom – Lịch chung**.
+- **Chọn nhiều đầu việc & chế độ Nối tiếp/Song song** trong trình dựng Program Template (`/admin`).
 - **Tích hợp Lịch chung `Freedom – Lịch chung` (`e3eea5b0...882@group.calendar.google.com`)**: Tự động đẩy buổi Coaching (không lộ Host Key), công việc phân hệ khác của Staff, Sự kiện định kỳ & Cảnh báo Overtime Overlap Alert lên lịch chung kèm nhắc lịch 30p/10p (hỗ trợ Google Service Account JWT WebCrypto & OAuth Refresh Token), kèm nút đồng bộ hàng loạt tại `/trainer` và `/reports`.
 - **Phân hệ Quản trị Con người & Audit Log (SRS v1.1)**: CRUD tách biệt 3 nhóm Admin/Operator (phân quyền chi tiết + Audit Log), Trainer/Staff (kỹ năng, định mức giờ/tuần, Active/On Leave, Google Calendar status), Student (SĐT/Zalo, lịch sử gói, cấp lại Magic Link, khóa đặt lịch, công nợ).
 - **Báo cáo Calendar Grid View (GMT+7)**: Lịch Tuần (07:00–23:00 × T2–CN, mã màu 4 loại, lọc Giảng viên/Phòng Zoom) & Lịch Tháng (cảnh báo đỏ chạm trần 5h / thiếu Zoom + phóng to chi tiết ngày).
