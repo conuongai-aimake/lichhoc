@@ -54,28 +54,59 @@ export async function POST(req: Request) {
     }
 
     const input = parsed.data;
-    const [enrollment, feeSetting] = await Promise.all([
-      prisma.enrollment.findUnique({
-        where: { id: input.enrollmentId },
-        include: {
-          template: true,
-          bookedSessions: {
-            where: { attendanceStatus: { not: "RESCHEDULED" } },
-            include: { assignments: true },
-            orderBy: { sequenceOrder: "asc" },
-          },
-        },
+    const [targetSession, feeSetting] = await Promise.all([
+      prisma.bookedSession.findUnique({
+        where: { id: input.targetSessionId },
+        include: { assignments: true },
       }),
       prisma.systemSetting.findUnique({ where: { key: "RESCHEDULE_FEE_VND" } }),
+    ]);
+
+    if (!targetSession) {
+      return NextResponse.json(
+        { error: "Buổi học không tồn tại hoặc đã bị xóa. Vui lòng bấm Làm mới danh sách." },
+        { status: 404 }
+      );
+    }
+
+    if (targetSession.attendanceStatus === "RESCHEDULED") {
+      return NextResponse.json(
+        { error: "Buổi học này đã được dời lịch trước đó. Vui lòng bấm Làm mới danh sách." },
+        { status: 409 }
+      );
+    }
+
+    if (!targetSession.startTimeUtc || !targetSession.endTimeUtc) {
+      return NextResponse.json(
+        { error: "Buổi học chưa có khung giờ bắt đầu/kết thúc nên không thể dời lịch." },
+        { status: 400 }
+      );
+    }
+
+    const effectiveEnrollmentId = targetSession.enrollmentId;
+    const [enrollment, allEnrollmentSessions] = await Promise.all([
+      prisma.enrollment.findUnique({
+        where: { id: effectiveEnrollmentId },
+        include: { template: true },
+      }),
+      prisma.bookedSession.findMany({
+        where: { enrollmentId: effectiveEnrollmentId },
+        include: { assignments: true },
+        orderBy: { sequenceOrder: "asc" },
+      }),
     ]);
 
     if (!enrollment) {
       return NextResponse.json({ error: "Không tìm thấy hồ sơ ghi danh" }, { status: 404 });
     }
 
-    const activeSessions = enrollment.bookedSessions.filter(
-      (s) => s.startTimeUtc && s.endTimeUtc
+    const activeSessions = allEnrollmentSessions.filter(
+      (s) => s.attendanceStatus !== "RESCHEDULED" && s.startTimeUtc && s.endTimeUtc
     );
+    if (!activeSessions.some((s) => s.id === targetSession.id)) {
+      activeSessions.push(targetSession);
+      activeSessions.sort((a, b) => a.sequenceOrder - b.sequenceOrder);
+    }
 
     const evaluation = evaluateDominoReschedule({
       nowUtc: new Date(),
