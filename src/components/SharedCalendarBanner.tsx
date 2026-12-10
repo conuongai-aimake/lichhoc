@@ -35,6 +35,8 @@ export function SharedCalendarBanner() {
         setSyncResult(
           data.syncedLiveCount > 0
             ? `Đã đồng bộ trực tiếp ${data.syncedLiveCount}/${data.totalProcessed} công việc lên ${data.sharedCalendar.calendarName}!`
+            : data.lastError
+            ? `Lỗi đồng bộ Google Calendar: ${data.lastError}`
             : `Đã chuẩn bị ${data.totalProcessed} sự kiện (chờ gắn Secret GOOGLE_SERVICE_ACCOUNT_JSON trên Cloudflare để đẩy trực tiếp lên Google Calendar).`
         );
       }

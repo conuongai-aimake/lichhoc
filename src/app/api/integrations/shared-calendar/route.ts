@@ -51,6 +51,7 @@ export async function POST() {
 
     let syncedLiveCount = 0;
     let queuedPreviewCount = 0;
+    const errors: string[] = [];
 
     for (const ev of masterEvents) {
       const res = await syncWorkEventToSharedCalendar({
@@ -65,7 +66,10 @@ export async function POST() {
         ],
       });
       if (res.synced) syncedLiveCount += 1;
-      else queuedPreviewCount += 1;
+      else {
+        queuedPreviewCount += 1;
+        if (res.errorDetail) errors.push(res.errorDetail);
+      }
     }
 
     for (const se of staffEvents) {
@@ -113,6 +117,7 @@ export async function POST() {
       totalProcessed: masterEvents.length + staffEvents.length + bookedSessions.length,
       syncedLiveCount,
       queuedPreviewCount,
+      lastError: errors[0] ?? null,
     });
   } catch (error) {
     return apiErrorResponse("SHARED_CALENDAR_SYNC_FAILED", "Không thể đồng bộ lên Lịch chung", 500, error);

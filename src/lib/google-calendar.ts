@@ -55,6 +55,7 @@ export interface SharedCalendarSyncResponse {
   calendarName: string;
   eventId: string;
   htmlLink?: string;
+  errorDetail?: string;
   payloadPreview: {
     summary: string;
     description: string;
@@ -73,6 +74,7 @@ function base64UrlEncode(input: Uint8Array | string): string {
 
 function pemToArrayBuffer(pem: string): ArrayBuffer {
   const clean = pem
+    .replace(/\\n/g, "\n")
     .replace(/-----BEGIN PRIVATE KEY-----/g, "")
     .replace(/-----END PRIVATE KEY-----/g, "")
     .replace(/\s+/g, "");
@@ -81,17 +83,27 @@ function pemToArrayBuffer(pem: string): ArrayBuffer {
 }
 
 /**
- * Ký JWT RS256 bằng WebCrypto (tương thích cả Cloudflare Workers `workerd` lẫn Node.js)
+ * Ký JWT RS256 bằng globalThis.crypto.subtle (WebCrypto chuẩn trên cả Cloudflare Workers `workerd` lẫn Node.js 20+)
  * để lấy Access Token cho Google Service Account ghi vào Lịch chung "Freedom – Lịch chung".
  */
-async function getServiceAccountAccessToken(serviceAccountJson: string): Promise<string | null> {
+async function getServiceAccountAccessToken(
+  serviceAccountJson: string
+): Promise<{ token: string | null; error?: string }> {
   try {
-    const sa = JSON.parse(serviceAccountJson) as {
+    const trimmed = serviceAccountJson.trim().replace(/^\uFEFF/, "");
+    const sa = JSON.parse(trimmed) as {
       client_email?: string;
       private_key?: string;
       token_uri?: string;
     };
-    if (!sa.client_email || !sa.private_key) return null;
+    if (!sa.client_email || !sa.private_key) {
+      return { token: null, error: "JSON thiếu client_email hoặc private_key" };
+    }
+
+    const subtle = globalThis.crypto?.subtle ?? crypto.webcrypto?.subtle;
+    if (!subtle) {
+      return { token: null, error: "WebCrypto subtle không khả dụng trên runtime" };
+    }
 
     const now = Math.floor(Date.now() / 1000);
     const header = base64UrlEncode(JSON.stringify({ alg: "RS256", typ: "JWT" }));
@@ -106,14 +118,14 @@ async function getServiceAccountAccessToken(serviceAccountJson: string): Promise
     );
     const unsigned = `${header}.${claimSet}`;
 
-    const key = await crypto.webcrypto.subtle.importKey(
+    const key = await subtle.importKey(
       "pkcs8",
       pemToArrayBuffer(sa.private_key),
       { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
       false,
       ["sign"]
     );
-    const signature = await crypto.webcrypto.subtle.sign(
+    const signature = await subtle.sign(
       "RSASSA-PKCS1-v1_5",
       key,
       new TextEncoder().encode(unsigned)
@@ -128,14 +140,18 @@ async function getServiceAccountAccessToken(serviceAccountJson: string): Promise
         assertion,
       }),
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      const errText = await res.text();
+      return { token: null, error: `Google OAuth token HTTP ${res.status}: ${errText.slice(0, 160)}` };
+    }
     const data = (await res.json()) as { access_token?: string };
-    return data.access_token ?? null;
+    return data.access_token
+      ? { token: data.access_token }
+      : { token: null, error: "Google OAuth không trả về access_token" };
   } catch (err) {
-    console.warn(
-      `[GCAL_SA_TOKEN_ERROR] Không lấy được Service Account token: ${err instanceof Error ? err.message : String(err)}`
-    );
-    return null;
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn(`[GCAL_SA_TOKEN_ERROR] Không lấy được Service Account token: ${msg}`);
+    return { token: null, error: `Parse/Sign SA JSON lỗi: ${msg}` };
   }
 }
 
@@ -171,10 +187,14 @@ async function createGoogleCalendarEvent(params: {
   endTimeUtc: Date;
   attendees: Array<{ email: string }>;
   remindersMinutes: number[];
-}): Promise<{ id: string; htmlLink?: string } | null> {
+  isServiceAccount?: boolean;
+}): Promise<{ id: string; htmlLink?: string; error?: string }> {
   const targetCal = encodeURIComponent(params.calendarId ?? "primary");
+  const includeAttendees = !params.isServiceAccount && params.attendees.length > 0;
+  const query = includeAttendees ? "?sendUpdates=all" : "";
+
   const res = await fetch(
-    `https://www.googleapis.com/calendar/v3/calendars/${targetCal}/events?sendUpdates=all`,
+    `https://www.googleapis.com/calendar/v3/calendars/${targetCal}/events${query}`,
     {
       method: "POST",
       headers: {
@@ -187,7 +207,7 @@ async function createGoogleCalendarEvent(params: {
         ...(params.location ? { location: params.location } : {}),
         start: { dateTime: params.startTimeUtc.toISOString(), timeZone: "UTC" },
         end: { dateTime: params.endTimeUtc.toISOString(), timeZone: "UTC" },
-        ...(params.attendees.length > 0 ? { attendees: params.attendees } : {}),
+        ...(includeAttendees ? { attendees: params.attendees } : {}),
         reminders: {
           useDefault: false,
           overrides: params.remindersMinutes.map((minutes) => ({
@@ -199,9 +219,14 @@ async function createGoogleCalendarEvent(params: {
     }
   );
 
-  if (!res.ok) return null;
+  if (!res.ok) {
+    const errText = await res.text();
+    return { id: "", error: `Google Calendar API HTTP ${res.status}: ${errText.slice(0, 180)}` };
+  }
   const created = (await res.json()) as { id?: string; htmlLink?: string };
-  return created.id ? { id: created.id, htmlLink: created.htmlLink } : null;
+  return created.id
+    ? { id: created.id, htmlLink: created.htmlLink }
+    : { id: "", error: "Google Calendar API không trả về event id" };
 }
 
 /**
@@ -259,10 +284,15 @@ export async function syncWorkEventToSharedCalendar(
       : [30, 10]);
 
   let accessToken: string | null = null;
+  let errorDetail: string | undefined;
+
   if (status.mode === "SERVICE_ACCOUNT" && env.GOOGLE_SERVICE_ACCOUNT_JSON) {
-    accessToken = await getServiceAccountAccessToken(env.GOOGLE_SERVICE_ACCOUNT_JSON);
+    const tokenRes = await getServiceAccountAccessToken(env.GOOGLE_SERVICE_ACCOUNT_JSON);
+    accessToken = tokenRes.token;
+    errorDetail = tokenRes.error;
   } else if (status.mode === "OAUTH_REFRESH_TOKEN" && env.GOOGLE_SHARED_CALENDAR_REFRESH_TOKEN) {
     accessToken = await refreshGoogleAccessToken(env.GOOGLE_SHARED_CALENDAR_REFRESH_TOKEN);
+    if (!accessToken) errorDetail = "Không thể làm mới OAuth access_token";
   }
 
   if (accessToken) {
@@ -277,8 +307,9 @@ export async function syncWorkEventToSharedCalendar(
         endTimeUtc: input.endTimeUtc,
         attendees: (input.attendeeEmails ?? []).map((email) => ({ email })),
         remindersMinutes,
+        isServiceAccount: status.mode === "SERVICE_ACCOUNT",
       });
-      if (created) {
+      if (created.id) {
         return {
           synced: true,
           mode: status.mode,
@@ -289,19 +320,22 @@ export async function syncWorkEventToSharedCalendar(
           payloadPreview: { summary, description, remindersMinutes },
         };
       }
+      errorDetail = created.error;
     } catch (err) {
+      errorDetail = err instanceof Error ? err.message : String(err);
       console.warn(
-        `[GCAL_SHARED_SYNC_ERROR] calendar=${status.calendarId} cause=${err instanceof Error ? err.message : String(err)}`
+        `[GCAL_SHARED_SYNC_ERROR] calendar=${status.calendarId} cause=${errorDetail}`
       );
     }
   }
 
   return {
     synced: false,
-    mode: "MOCK_PENDING_CREDENTIALS",
+    mode: status.mode,
     calendarId: status.calendarId,
     calendarName: status.calendarName,
     eventId: `gcal_shared_${crypto.randomBytes(6).toString("hex")}`,
+    errorDetail,
     payloadPreview: { summary, description, remindersMinutes },
   };
 }
@@ -316,7 +350,8 @@ export async function cancelSharedCalendarEvent(eventId: string): Promise<boolea
 
   let accessToken: string | null = null;
   if (status.mode === "SERVICE_ACCOUNT" && env.GOOGLE_SERVICE_ACCOUNT_JSON) {
-    accessToken = await getServiceAccountAccessToken(env.GOOGLE_SERVICE_ACCOUNT_JSON);
+    const tokenRes = await getServiceAccountAccessToken(env.GOOGLE_SERVICE_ACCOUNT_JSON);
+    accessToken = tokenRes.token;
   } else if (status.mode === "OAUTH_REFRESH_TOKEN" && env.GOOGLE_SHARED_CALENDAR_REFRESH_TOKEN) {
     accessToken = await refreshGoogleAccessToken(env.GOOGLE_SHARED_CALENDAR_REFRESH_TOKEN);
   }
@@ -419,7 +454,7 @@ export async function syncSessionToGoogleCalendar(
           }),
         ]);
 
-        if (trainerEvt && studentEvt) {
+        if (trainerEvt.id && studentEvt.id) {
           return {
             studentCalendarEventId: studentEvt.id,
             trainerCalendarEventId: trainerEvt.id,
