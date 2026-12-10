@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
+import { apiErrorResponse, parsePagination } from "@/lib/api-error";
 
 const updateStaffProfileSchema = z.object({
   userId: z.string().min(1),
@@ -21,19 +22,23 @@ const updateStaffProfileSchema = z.object({
   calendarSyncChannelId: z.string().optional(),
 });
 
-export async function GET() {
+export async function GET(req: Request) {
   try {
-    const staff = await prisma.user.findMany({
-      where: { OR: [{ role: "STAFF" }, { staffProfile: { isNot: null } }] },
-      include: { staffProfile: true },
-      orderBy: { fullName: "asc" },
-    });
-    return NextResponse.json({ staff });
+    const { limit, offset } = parsePagination(new URL(req.url).searchParams);
+    const where = { OR: [{ role: "STAFF" as const }, { staffProfile: { isNot: null } }] };
+    const [staff, total] = await Promise.all([
+      prisma.user.findMany({
+        where,
+        include: { staffProfile: true },
+        orderBy: { fullName: "asc" },
+        take: limit,
+        skip: offset,
+      }),
+      prisma.user.count({ where }),
+    ]);
+    return NextResponse.json({ staff, pagination: { limit, offset, total } });
   } catch (error) {
-    return NextResponse.json(
-      { error: "Không thể tải danh sách nhân sự", detail: String(error) },
-      { status: 500 }
-    );
+    return apiErrorResponse("STAFF_LIST_FAILED", "Không thể tải danh sách nhân sự", 500, error);
   }
 }
 

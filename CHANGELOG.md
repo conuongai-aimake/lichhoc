@@ -5,6 +5,12 @@
 - **Chuyển cơ sở dữ liệu về thẳng Cloudflare D1** (`@prisma/adapter-d1` + binding `env.DB`, SQLite local cho dev, migration SQL tại `migrations/0001_init_d1.sql`, ghi nhận tại `docs/adr/0002-cloudflare-d1-database.md`).
 - **Bỏ cơ chế auto-complete sau 24 giờ**: Mọi phiên quá giờ kết thúc chuyển sang `PENDING_CONFIRMATION` (Chờ xác nhận) bắt buộc Giảng viên (hoặc Admin xác nhận thay) bấm `[Xác nhận Hoàn thành]`.
 ### Added
+- **Bảo mật Google OAuth + HMAC-SHA256 `HttpOnly` Session + RBAC Edge Middleware (`src/middleware.ts`, `src/lib/session.ts`)**: Chặn tuyệt đối người chưa đăng nhập truy cập trang & API nội bộ (`401`/`/login`); Học viên đăng nhập Google tự mở thẳng lịch `/book/<magicToken>` của chính mình.
+- **Hỗ trợ Đa vai trò (Multi-Role `users.roles`, migration `0004_user_multi_roles.sql`)**: Một tài khoản có thể kiêm nhiệm nhiều vai trò (ví dụ `ADMIN` + `STAFF`).
+- **Hợp nhất quản lý Học viên duy nhất tại Cổng CSKH (`/operator`)** + gửi Email Magic Link tự động ([src/lib/email.ts](file:///f:/VẬN%20HÀNH%20AGENT%20OS/src/lib/email.ts), Resend / Webhook / Gmail fallback).
+- **Đồng bộ 2 chiều Idempotent & Dọn trùng cho Lịch chung (`Freedom – Lịch chung`)**: Chống nhân bản sự kiện bằng deterministic Event ID (`PUT`/`POST`) và kéo lịch bận ngoài (kể cả sự kiện cả ngày) vào `staff_schedule_events` để khóa booking.
+- **Đầy đủ Sửa (`PATCH`) & Xóa (`DELETE`) trên mọi thẻ dữ liệu** và cô lập tuyệt đối giao diện Magic Link học viên.
+- **Bổ sung phân trang (`parsePagination`) & mã lỗi chuẩn hóa (`apiErrorResponse`)** cho toàn bộ API danh sách (`staff`, `templates`, `zoom-pool`, `trainer/schedule`, `tasks`, `enrollments`, `staff/events`, `master-events`, `users`, `audit-logs`).
 - **Liên kết Kho đầu việc với Sự kiện định kỳ (`master_events.task_ids`)**: Cho phép chọn nhiều đầu việc mặc định & giảng viên phụ trách cho các ca Group/Cohort sẵn có (kèm migration D1 `0003_master_event_tasks.sql`), tự động gắn vào buổi học khi học viên đặt ca `GROUP_RECURRING` và đồng bộ mô tả đầu việc lên **Freedom – Lịch chung**.
 - **Chọn nhiều đầu việc & chế độ Nối tiếp/Song song** trong trình dựng Program Template (`/admin`).
 - **Tích hợp Lịch chung `Freedom – Lịch chung` (`e3eea5b0...882@group.calendar.google.com`)**: Tự động đẩy buổi Coaching (không lộ Host Key), công việc phân hệ khác của Staff, Sự kiện định kỳ & Cảnh báo Overtime Overlap Alert lên lịch chung kèm nhắc lịch 30p/10p (hỗ trợ Google Service Account JWT WebCrypto & OAuth Refresh Token), kèm nút đồng bộ hàng loạt tại `/trainer` và `/reports`.

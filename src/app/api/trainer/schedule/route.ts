@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { decryptSecret } from "@/lib/crypto";
+import { apiErrorResponse, parsePagination } from "@/lib/api-error";
 
 /**
  * SRS NFR Security & Actor Trainer:
@@ -10,32 +11,40 @@ export async function GET(req: Request) {
   try {
     const { searchParams } = new URL(req.url);
     const staffId = searchParams.get("staffId");
+    const { limit, offset } = parsePagination(searchParams);
 
     if (!staffId) {
-      return NextResponse.json({ error: "Thiếu tham số staffId" }, { status: 400 });
+      return NextResponse.json({ code: "MISSING_STAFF_ID", error: "Thiếu tham số staffId" }, { status: 400 });
     }
 
-    const assignments = await prisma.sessionTaskAssignment.findMany({
-      where: {
-        staffId,
-        bookedSession: { attendanceStatus: { not: "RESCHEDULED" } },
-      },
-      include: {
-        task: true,
-        bookedSession: {
-          include: {
-            zoom: true,
-            enrollment: {
-              include: {
-                student: { select: { id: true, fullName: true, email: true, timezone: true } },
-                template: { select: { name: true, tier: true } },
+    const where = {
+      staffId,
+      bookedSession: { attendanceStatus: { not: "RESCHEDULED" as const } },
+    };
+
+    const [assignments, total] = await Promise.all([
+      prisma.sessionTaskAssignment.findMany({
+        where,
+        include: {
+          task: true,
+          bookedSession: {
+            include: {
+              zoom: true,
+              enrollment: {
+                include: {
+                  student: { select: { id: true, fullName: true, email: true, timezone: true } },
+                  template: { select: { name: true, tier: true } },
+                },
               },
             },
           },
         },
-      },
-      orderBy: { startTimeUtc: "asc" },
-    });
+        orderBy: { startTimeUtc: "asc" },
+        take: limit,
+        skip: offset,
+      }),
+      prisma.sessionTaskAssignment.count({ where }),
+    ]);
 
     const schedule = assignments.map((a) => ({
       assignmentId: a.id,
@@ -61,11 +70,8 @@ export async function GET(req: Request) {
         : null,
     }));
 
-    return NextResponse.json({ schedule });
+    return NextResponse.json({ schedule, pagination: { limit, offset, total } });
   } catch (error) {
-    return NextResponse.json(
-      { error: "Không thể tải lịch giảng viên", detail: String(error) },
-      { status: 500 }
-    );
+    return apiErrorResponse("TRAINER_SCHEDULE_FAILED", "Không thể tải lịch giảng viên", 500, error);
   }
 }

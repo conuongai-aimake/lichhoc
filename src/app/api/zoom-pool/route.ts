@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { encryptSecret } from "@/lib/crypto";
+import { apiErrorResponse, parsePagination } from "@/lib/api-error";
 
 const createZoomSchema = z.object({
   label: z.string().min(2),
@@ -16,9 +17,10 @@ const updateSettingsSchema = z.object({
   maxConcurrentZoom: z.number().int().min(1).max(100),
 });
 
-export async function GET() {
+export async function GET(req: Request) {
   try {
-    const [rooms, maxConcurrentSetting] = await Promise.all([
+    const { limit, offset } = parsePagination(new URL(req.url).searchParams);
+    const [rooms, total, maxConcurrentSetting] = await Promise.all([
       prisma.zoomPool.findMany({
         orderBy: [{ capacityTier: "asc" }, { label: "asc" }],
         select: {
@@ -32,19 +34,20 @@ export async function GET() {
           createdAt: true,
           // Never expose raw or encrypted host_key in general pool listing
         },
+        take: limit,
+        skip: offset,
       }),
+      prisma.zoomPool.count(),
       prisma.systemSetting.findUnique({ where: { key: "MAX_CONCURRENT_ZOOM" } }),
     ]);
 
     return NextResponse.json({
       rooms,
       maxConcurrentZoom: Number(maxConcurrentSetting?.value ?? 5),
+      pagination: { limit, offset, total },
     });
   } catch (error) {
-    return NextResponse.json(
-      { error: "Không thể tải kho link One Zoom", detail: String(error) },
-      { status: 500 }
-    );
+    return apiErrorResponse("ZOOM_LIST_FAILED", "Không thể tải kho link One Zoom", 500, error);
   }
 }
 

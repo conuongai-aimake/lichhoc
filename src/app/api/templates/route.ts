@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
+import { apiErrorResponse, parsePagination } from "@/lib/api-error";
 
 const PROGRAM_TIERS = ["COMMUNITY", "PRO", "ELITE", "COACHING", "ONBOARDING"] as const;
 
@@ -25,21 +26,29 @@ const createTemplateSchema = z.object({
     .min(1),
 });
 
-export async function GET() {
+export async function GET(req: Request) {
   try {
-    const templates = await prisma.programTemplate.findMany({
-      include: {
-        templateSessions: {
-          orderBy: { sequenceOrder: "asc" },
+    const { limit, offset } = parsePagination(new URL(req.url).searchParams);
+    const [templates, total] = await Promise.all([
+      prisma.programTemplate.findMany({
+        include: {
+          templateSessions: {
+            orderBy: { sequenceOrder: "asc" },
+          },
         },
-      },
-      orderBy: { createdAt: "desc" },
-    });
-    return NextResponse.json({ templates });
+        orderBy: { createdAt: "desc" },
+        take: limit,
+        skip: offset,
+      }),
+      prisma.programTemplate.count(),
+    ]);
+    return NextResponse.json({ templates, pagination: { limit, offset, total } });
   } catch (error) {
-    return NextResponse.json(
-      { error: "Không thể tải danh sách Program Templates", detail: String(error) },
-      { status: 500 }
+    return apiErrorResponse(
+      "TEMPLATES_LIST_FAILED",
+      "Không thể tải danh sách Program Templates",
+      500,
+      error
     );
   }
 }

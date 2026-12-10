@@ -149,7 +149,10 @@ export async function verifySessionToken(token: string | undefined | null): Prom
       return null;
     }
     return parsed;
-  } catch {
+  } catch (err) {
+    console.warn(
+      `[SESSION_VERIFY_FAILED] cause=${err instanceof Error ? err.message : String(err)}`
+    );
     return null;
   }
 }

@@ -12,7 +12,7 @@ domain: "Điều phối Chương trình Đồng hành & Đặt lịch Đào tạ
 handles_money: true             # phí dời lịch từ lượt thứ 3 (FR-10), suất giới hạn Zoom & Group
 handles_personal_data: true     # email Google, lịch cá nhân nhân sự, google_refresh_token, Zoom host_key
 expected_load: "100 người đồng thời"
-stack: "TypeScript, Next.js 15 (App Router), PostgreSQL (Neon + Prisma + @prisma/adapter-neon), Redis (ioredis / Upstash), Cloudflare Workers (OpenNext), Tailwind CSS"
+stack: "TypeScript, Next.js 15 (App Router), Cloudflare D1 (SQLite + Prisma + @prisma/adapter-d1), Redis (ioredis / Upstash), Cloudflare Workers (OpenNext), Tailwind CSS"
 code_language: en               # tên biến/hàm/file/bảng: luôn tiếng Anh
 comment_language: vi            # chú thích & tài liệu
 commands:
@@ -37,12 +37,13 @@ commands:
 | Cần tìm / cần đặt | Ở đâu |
 |---|---|
 | Đọc + validate biến môi trường (DUY NHẤT nơi đọc env) | `src/config/env.ts` |
-| Scheduling Engine độc lập (5h/1.5h, Zero-Gap, Zoom Bin-Packing, Domino) | `src/engine/` (`*.ts`, `__tests__/`) |
-| Hạ tầng dùng chung (DB, Lock, Crypto AES-256-GCM, Timezone, Google Calendar, Error) | `src/lib/` |
+| Xác thực & phân quyền RBAC đa vai trò (Edge Middleware) | `src/middleware.ts`, `src/lib/session.ts` |
+| Scheduling Engine độc lập (5h/1.5h, Zero-Gap, Zoom Bin-Packing, Domino, Overtime) | `src/engine/` (`*.ts`, `__tests__/`) |
+| Hạ tầng dùng chung (D1 DB, Lock, Crypto AES-256-GCM, Timezone, Google Calendar 2 chiều, Email Magic Link, Error/Pagination) | `src/lib/` |
 | REST API Routes (Next.js App Router) | `src/app/api/` |
-| Giao diện 4 vai trò (Admin, Operator, Trainer, Student) & Báo cáo GMT+7 | `src/app/` (`admin/`, `operator/`, `trainer/`, `book/[magicToken]/`, `reports/`) |
+| Giao diện 4 vai trò (Login, Admin, Operator [cổng Học viên duy nhất], Trainer, Student Magic Link, Báo cáo GMT+7) | `src/app/` |
 | Component UI dùng chung | `src/components/` |
-| Schema CSDL PostgreSQL (UTC) & dữ liệu mẫu | `prisma/schema.prisma`, `prisma/seed.ts` |
+| Schema CSDL D1/SQLite (UTC) & Migration SQL | `prisma/schema.prisma`, `prisma/seed.ts`, `migrations/` |
 | Cấu hình Cloudflare Workers (3 môi trường `dev`/`test`/`production`) | `wrangler.jsonc`, `open-next.config.ts` |
 | Tài liệu kiến trúc, thuật ngữ, SRS, ADR, hướng dẫn deploy | `docs/` (`ARCHITECTURE.md`, `GLOSSARY.md`, `SRS-v1.0.md`, `adr/`, `DEPLOY-GITHUB-CLOUDFLARE-NEON.md`) |
 
