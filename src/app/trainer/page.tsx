@@ -73,6 +73,23 @@ const SOURCE_MODULE_LABELS: Record<string, string> = {
   OTHER_MODULE: "Phân hệ mở rộng khác",
 };
 
+function formatGmt7SessionRange(startIso: string, endIso: string): string {
+  const tz = "Asia/Ho_Chi_Minh";
+  const start = new Date(startIso);
+  const end = new Date(endIso);
+  const startTime = start.toLocaleTimeString("vi-VN", { timeZone: tz, hour: "2-digit", minute: "2-digit" });
+  const endTime = end.toLocaleTimeString("vi-VN", { timeZone: tz, hour: "2-digit", minute: "2-digit" });
+  const datePart = start.toLocaleDateString("vi-VN", {
+    timeZone: tz,
+    weekday: "short",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  });
+  const mins = Math.max(1, Math.round((end.getTime() - start.getTime()) / 60_000));
+  return `${startTime} – ${endTime} • ${datePart} (${mins} phút • GMT+7)`;
+}
+
 export default function TrainerPage() {
   const [staffList, setStaffList] = useState<StaffUser[]>([]);
   const [canSelectAll, setCanSelectAll] = useState(false);
@@ -85,6 +102,8 @@ export default function TrainerPage() {
   const [overlapAlerts, setOverlapAlerts] = useState<string[]>([]);
   const [confirmingSessionId, setConfirmingSessionId] = useState<string | null>(null);
   const [actualEndLocal, setActualEndLocal] = useState<string>("");
+  const [timeFilter, setTimeFilter] = useState<"upcoming" | "past" | "all">("upcoming");
+  const [sortOrder, setSortOrder] = useState<"asc" | "desc">("asc");
 
   // Add cross-module event form
   const [evtTitle, setEvtTitle] = useState("");
@@ -371,14 +390,72 @@ export default function TrainerPage() {
           onSaved={() => void refreshStaffList()}
         />
       ) : activeTab === "coaching" ? (
+        (() => {
+          const nowMs = Date.now();
+          const isPastSession = (item: TrainerSession) =>
+            new Date(item.endTimeUtc).getTime() < nowMs ||
+            item.attendanceStatus === "COMPLETED" ||
+            item.attendanceStatus === "NO_SHOW";
+
+          const upcomingCount = schedule.filter((s) => !isPastSession(s)).length;
+          const pastCount = schedule.filter((s) => isPastSession(s)).length;
+
+          const filteredSchedule = schedule
+            .filter((s) => {
+              if (timeFilter === "upcoming") return !isPastSession(s);
+              if (timeFilter === "past") return isPastSession(s);
+              return true;
+            })
+            .sort((a, b) => {
+              const diff = new Date(a.startTimeUtc).getTime() - new Date(b.startTimeUtc).getTime();
+              return sortOrder === "asc" ? diff : -diff;
+            });
+
+          return (
         <div className="space-y-3">
-          <h2 className="font-bold text-slate-900">Lịch Coaching được phân công ({schedule.length})</h2>
-          {schedule.length === 0 ? (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-bold text-slate-900">
+              Lịch Coaching được phân công ({filteredSchedule.length}/{schedule.length})
+            </h2>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <div className="flex rounded-xl border border-slate-200 bg-white p-0.5">
+                {[
+                  { id: "upcoming", label: `Chưa diễn ra (${upcomingCount})` },
+                  { id: "past", label: `Đã diễn ra (${pastCount})` },
+                  { id: "all", label: `Tất cả (${schedule.length})` },
+                ].map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setTimeFilter(f.id as typeof timeFilter)}
+                    className={`rounded-lg px-2.5 py-1 font-semibold transition ${
+                      timeFilter === f.id
+                        ? "bg-indigo-600 text-white"
+                        : "text-slate-600 hover:bg-slate-100"
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+              <select
+                value={sortOrder}
+                onChange={(e) => setSortOrder(e.target.value as "asc" | "desc")}
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-medium text-slate-700"
+              >
+                <option value="asc">Sắp theo giờ: Sớm nhất trước</option>
+                <option value="desc">Sắp theo giờ: Muộn nhất trước</option>
+              </select>
+            </div>
+          </div>
+          {filteredSchedule.length === 0 ? (
             <div className="rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-500">
-              Chưa có buổi học nào được phân công cho giảng viên này.
+              {schedule.length === 0
+                ? "Chưa có buổi học nào được phân công cho giảng viên này."
+                : "Không có buổi học nào trong mục đã chọn. Hãy chuyển sang tab \"Tất cả\" hoặc \"Đã diễn ra\"."}
             </div>
           ) : (
-            schedule.map((item) => {
+            filteredSchedule.map((item) => {
               const revealed = Boolean(revealedHostKeys[item.assignmentId]);
               return (
                 <div
@@ -391,11 +468,8 @@ export default function TrainerPage() {
                       Đầu việc: <strong>{item.taskName}</strong> • Học viên: {item.student.fullName} (
                       {item.student.email})
                     </div>
-                    <div className="text-xs text-indigo-700 font-medium">
-                      {new Date(item.startTimeUtc).toLocaleString("vi-VN", {
-                        timeZone: "Asia/Ho_Chi_Minh",
-                      })}{" "}
-                      (GMT+7)
+                    <div className="text-xs text-indigo-700 font-semibold">
+                      {formatGmt7SessionRange(item.startTimeUtc, item.endTimeUtc)}
                     </div>
                     {item.zoom && (
                       <div className="mt-2 inline-flex flex-wrap items-center gap-3 rounded-lg bg-amber-50 border border-amber-200 px-3 py-1.5 text-xs">
@@ -516,6 +590,8 @@ export default function TrainerPage() {
             })
           )}
         </div>
+          );
+        })()
       ) : (
         <div className="grid gap-6 lg:grid-cols-3">
           <form
@@ -609,18 +685,65 @@ export default function TrainerPage() {
             </button>
           </form>
 
-          <div className="lg:col-span-2 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <h2 className="font-bold text-slate-900 mb-3 flex items-center gap-2 text-sm">
-              <Briefcase className="h-4 w-4 text-slate-600" />
-              Danh sách Lịch Sự Kiện &amp; Công Việc Phân Hệ Khác ({otherEvents.length})
-            </h2>
-            {otherEvents.length === 0 ? (
+          {(() => {
+            const nowMs = Date.now();
+            const isPastEvt = (e: StaffOtherEvent) => new Date(e.endTimeUtc).getTime() < nowMs;
+            const upcomingEvtCount = otherEvents.filter((e) => !isPastEvt(e)).length;
+            const pastEvtCount = otherEvents.filter((e) => isPastEvt(e)).length;
+            const filteredOtherEvents = otherEvents
+              .filter((e) => {
+                if (timeFilter === "upcoming") return !isPastEvt(e);
+                if (timeFilter === "past") return isPastEvt(e);
+                return true;
+              })
+              .sort((a, b) => {
+                const diff = new Date(a.startTimeUtc).getTime() - new Date(b.startTimeUtc).getTime();
+                return sortOrder === "asc" ? diff : -diff;
+              });
+
+            return (
+          <div className="lg:col-span-2 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-bold text-slate-900 flex items-center gap-2 text-sm">
+                <Briefcase className="h-4 w-4 text-slate-600" />
+                Lịch Sự Kiện &amp; Công Việc Phân Hệ Khác ({filteredOtherEvents.length}/{otherEvents.length})
+              </h2>
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                {[
+                  { id: "upcoming", label: `Chưa diễn ra (${upcomingEvtCount})` },
+                  { id: "past", label: `Đã diễn ra (${pastEvtCount})` },
+                  { id: "all", label: `Tất cả (${otherEvents.length})` },
+                ].map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setTimeFilter(f.id as typeof timeFilter)}
+                    className={`rounded-full px-2.5 py-0.5 font-semibold transition ${
+                      timeFilter === f.id
+                        ? "bg-indigo-600 text-white"
+                        : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+                <select
+                  value={sortOrder}
+                  onChange={(e) => setSortOrder(e.target.value as "asc" | "desc")}
+                  className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs"
+                >
+                  <option value="asc">Sớm nhất trước</option>
+                  <option value="desc">Muộn nhất trước</option>
+                </select>
+              </div>
+            </div>
+            {filteredOtherEvents.length === 0 ? (
               <p className="py-6 text-sm text-slate-500">
-                Chưa có lịch sự kiện ngoài Coaching nào cho nhân sự này.
+                Không có lịch sự kiện nào trong mục đã chọn.
               </p>
             ) : (
               <div className="divide-y divide-slate-100">
-                {otherEvents.map((evt) => (
+                {filteredOtherEvents.map((evt) => (
                   <div
                     key={evt.id}
                     className="py-3.5 flex flex-wrap items-center justify-between gap-3"
@@ -632,15 +755,8 @@ export default function TrainerPage() {
                           {SOURCE_MODULE_LABELS[evt.sourceModule] ?? evt.sourceModule}
                         </span>
                       </div>
-                      <div className="text-xs text-slate-600 mt-0.5">
-                        {new Date(evt.startTimeUtc).toLocaleString("vi-VN", {
-                          timeZone: "Asia/Ho_Chi_Minh",
-                        })}{" "}
-                        →{" "}
-                        {new Date(evt.endTimeUtc).toLocaleString("vi-VN", {
-                          timeZone: "Asia/Ho_Chi_Minh",
-                        })}{" "}
-                        (GMT+7)
+                      <div className="text-xs font-medium text-indigo-700 mt-0.5">
+                        {formatGmt7SessionRange(evt.startTimeUtc, evt.endTimeUtc)}
                       </div>
                       <div className="mt-1 flex flex-wrap gap-1.5 text-[11px]">
                         {evt.blocksBooking && (
@@ -673,6 +789,8 @@ export default function TrainerPage() {
               </div>
             )}
           </div>
+            );
+          })()}
         </div>
       )}
     </div>
