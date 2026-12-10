@@ -1,0 +1,271 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { prisma } from "@/lib/db";
+import {
+  scanOneOnOneAvailability,
+  type StaffCandidateInput,
+  type ZoomRoomInput,
+  type TimeRange,
+} from "@/engine";
+
+const availabilitySchema = z.object({
+  enrollmentId: z.string().min(1),
+  sequenceOrder: z.number().int().min(1),
+  windowStartUtc: z.string().datetime(),
+  windowEndUtc: z.string().datetime(),
+});
+
+/**
+ * SRS FR-07: Quét ma trận khả dụng cho từng buổi (ONE_ON_ONE hoặc GROUP_RECURRING).
+ */
+export async function POST(req: Request) {
+  try {
+    const body = await req.json();
+    const parsed = availabilitySchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: "Tham số tìm khung giờ không hợp lệ", issues: parsed.error.issues },
+        { status: 400 }
+      );
+    }
+
+    const { enrollmentId, sequenceOrder, windowStartUtc, windowEndUtc } = parsed.data;
+    const enrollment = await prisma.enrollment.findUnique({
+      where: { id: enrollmentId },
+      include: {
+        template: {
+          include: { templateSessions: { orderBy: { sequenceOrder: "asc" } } },
+        },
+      },
+    });
+
+    if (!enrollment) {
+      return NextResponse.json({ error: "Không tìm thấy hồ sơ ghi danh" }, { status: 404 });
+    }
+
+    const tplSession = enrollment.template.templateSessions.find(
+      (s) => s.sequenceOrder === sequenceOrder
+    );
+    if (!tplSession) {
+      return NextResponse.json({ error: "Không tìm thấy cấu hình buổi học" }, { status: 404 });
+    }
+
+    const winStart = new Date(windowStartUtc);
+    const winEnd = new Date(windowEndUtc);
+
+    // Branch A: GROUP_RECURRING -> list open master_events with capacity < max_capacity
+    if (tplSession.sessionMode === "GROUP_RECURRING") {
+      const groupEvents = await prisma.masterEvent.findMany({
+        where: {
+          eventType: "GROUP_RECURRING",
+          startTimeUtc: { gte: winStart, lte: winEnd },
+        },
+        include: {
+          zoom: { select: { id: true, label: true } },
+          _count: { select: { bookedSessions: true } },
+        },
+        orderBy: { startTimeUtc: "asc" },
+      });
+
+      const availableGroupSlots = groupEvents
+        .filter((evt) => {
+          const allowed = Array.isArray(evt.allowedTiers) ? (evt.allowedTiers as string[]) : [];
+          return allowed.includes(enrollment.template.tier) && evt._count.bookedSessions < evt.maxCapacity;
+        })
+        .map((evt) => ({
+          masterEventId: evt.id,
+          title: evt.title,
+          startUtc: evt.startTimeUtc.toISOString(),
+          endUtc: evt.endTimeUtc.toISOString(),
+          zoomId: evt.zoom?.id ?? null,
+          zoomLabel: evt.zoom?.label ?? "Chưa gắn phòng",
+          seatsRemaining: evt.maxCapacity - evt._count.bookedSessions,
+          maxCapacity: evt.maxCapacity,
+        }));
+
+      return NextResponse.json({
+        mode: "GROUP_RECURRING",
+        slots: availableGroupSlots,
+      });
+    }
+
+    // Branch B: ONE_ON_ONE -> run full Scheduling Engine (5h/1.5h + Zero-Gap + Zoom Bin-Packing)
+    const taskIds = Array.isArray(tplSession.taskIds) ? (tplSession.taskIds as string[]) : [];
+    const [allTasks, staffUsers, zoomRooms, activeSessions, activeEvents, maxZoomSetting] =
+      await Promise.all([
+        prisma.taskLibrary.findMany(),
+        prisma.user.findMany({
+          where: { role: "STAFF", status: "ACTIVE" },
+          include: {
+            staffProfile: true,
+            sessionTaskAssignments: {
+              where: {
+                startTimeUtc: {
+                  gte: new Date(winStart.getTime() - 7 * 86_400_000),
+                  lte: new Date(winEnd.getTime() + 7 * 86_400_000),
+                },
+              },
+              include: { task: { select: { bufferMinutes: true } } },
+            },
+            scheduleEvents: {
+              where: {
+                status: "ACTIVE",
+                endTimeUtc: { gte: new Date(winStart.getTime() - 86_400_000) },
+                startTimeUtc: { lte: new Date(winEnd.getTime() + 86_400_000) },
+              },
+            },
+          },
+        }),
+        prisma.zoomPool.findMany({
+          where: { status: "ACTIVE" },
+          include: {
+            bookedSessions: {
+              where: {
+                startTimeUtc: { not: null },
+                endTimeUtc: { not: null },
+                attendanceStatus: { not: "RESCHEDULED" },
+              },
+              select: { startTimeUtc: true, endTimeUtc: true },
+            },
+            masterEvents: {
+              select: { startTimeUtc: true, endTimeUtc: true },
+            },
+          },
+        }),
+        prisma.bookedSession.findMany({
+          where: {
+            startTimeUtc: { gte: new Date(winStart.getTime() - 3_600_000), lte: winEnd },
+            endTimeUtc: { not: null },
+            attendanceStatus: { not: "RESCHEDULED" },
+          },
+          select: { startTimeUtc: true, endTimeUtc: true },
+        }),
+        prisma.masterEvent.findMany({
+          where: {
+            startTimeUtc: { gte: new Date(winStart.getTime() - 3_600_000), lte: winEnd },
+          },
+          select: { startTimeUtc: true, endTimeUtc: true },
+        }),
+        prisma.systemSetting.findUnique({ where: { key: "MAX_CONCURRENT_ZOOM" } }),
+      ]);
+
+    const taskMap = new Map(allTasks.map((t) => [t.id, t]));
+    const sessionTasks = taskIds
+      .map((id) => taskMap.get(id))
+      .filter((t): t is NonNullable<typeof t> => Boolean(t))
+      .map((t) => ({
+        id: t.id,
+        name: t.name,
+        durationMinutes: t.durationMinutes,
+        bufferMinutes: t.bufferMinutes,
+      }));
+
+    const shortestTaskMinutesInLibrary = Math.min(
+      ...allTasks.map((t) => t.durationMinutes),
+      30
+    );
+
+    const staffCandidates: StaffCandidateInput[] = staffUsers
+      .filter((u) => u.staffProfile)
+      .map((u) => {
+        const profile = u.staffProfile!;
+        const existingShifts = u.sessionTaskAssignments.map((a) => ({
+          startUtc: a.startTimeUtc,
+          endUtc: a.endTimeUtc,
+          bufferMinutes: a.task.bufferMinutes,
+          taskId: a.taskId,
+        }));
+        const weeklyScheduledMinutes = existingShifts.reduce(
+          (acc, s) => acc + (s.endUtc.getTime() - s.startUtc.getTime()) / 60_000,
+          0
+        );
+        const rawBusy = Array.isArray(profile.externalBusyBlocks)
+          ? (profile.externalBusyBlocks as Array<{ startUtc: string; endUtc: string }>)
+          : [];
+
+        return {
+          staffId: u.id,
+          fullName: u.fullName,
+          timezone: u.timezone,
+          capableTaskIds: Array.isArray(profile.capableTaskIds)
+            ? (profile.capableTaskIds as string[])
+            : [],
+          weeklyWorkingHours: (profile.weeklyWorkingHours ??
+            {}) as unknown as StaffCandidateInput["weeklyWorkingHours"],
+          mandatoryRestBlocks: Array.isArray(profile.mandatoryRestBlocks)
+            ? (profile.mandatoryRestBlocks as unknown as StaffCandidateInput["mandatoryRestBlocks"])
+            : [],
+          externalBusyBlocks: rawBusy.map((b) => ({
+            startUtc: new Date(b.startUtc),
+            endUtc: new Date(b.endUtc),
+          })),
+          otherScheduleEvents: u.scheduleEvents.map((evt) => ({
+            id: evt.id,
+            title: evt.title,
+            sourceModule: evt.sourceModule,
+            startUtc: evt.startTimeUtc,
+            endUtc: evt.endTimeUtc,
+            blocksBooking: evt.blocksBooking,
+            countsTowardHealthRule: evt.countsTowardHealthRule,
+          })),
+          existingShifts,
+          weeklyScheduledMinutes,
+        };
+      });
+
+    const zoomPoolInput: ZoomRoomInput[] = zoomRooms.map((z) => ({
+      id: z.id,
+      label: z.label,
+      meetingUrl: z.meetingUrl,
+      meetingId: z.meetingId,
+      passcode: z.passcode,
+      capacityTier: z.capacityTier,
+      status: z.status,
+      bookedRanges: [
+        ...z.bookedSessions
+          .filter((b) => b.startTimeUtc && b.endTimeUtc)
+          .map((b) => ({ startUtc: b.startTimeUtc!, endUtc: b.endTimeUtc! })),
+        ...z.masterEvents.map((e) => ({ startUtc: e.startTimeUtc, endUtc: e.endTimeUtc })),
+      ],
+    }));
+
+    const allActiveZoomEvents: TimeRange[] = [
+      ...activeSessions
+        .filter((s) => s.startTimeUtc && s.endTimeUtc)
+        .map((s) => ({ startUtc: s.startTimeUtc!, endUtc: s.endTimeUtc! })),
+      ...activeEvents.map((e) => ({ startUtc: e.startTimeUtc, endUtc: e.endTimeUtc })),
+    ];
+
+    const slots = scanOneOnOneAvailability({
+      windowStartUtc: winStart,
+      windowEndUtc: winEnd,
+      tasks: sessionTasks,
+      executionType: tplSession.executionType,
+      shortestTaskMinutesInLibrary,
+      staffCandidates,
+      zoomPool: zoomPoolInput,
+      allActiveZoomEvents,
+      maxConcurrentZoom: Number(maxZoomSetting?.value ?? 5),
+      requiredZoomCapacity: 100,
+    });
+
+    return NextResponse.json({
+      mode: "ONE_ON_ONE",
+      slots: slots.map((s) => ({
+        ...s,
+        startUtc: s.startUtc.toISOString(),
+        endUtc: s.endUtc.toISOString(),
+        assignments: s.assignments.map((a) => ({
+          ...a,
+          startUtc: a.startUtc.toISOString(),
+          endUtc: a.endUtc.toISOString(),
+        })),
+      })),
+    });
+  } catch (error) {
+    return NextResponse.json(
+      { error: "Lỗi khi quét ma trận lịch trống", detail: String(error) },
+      { status: 500 }
+    );
+  }
+}

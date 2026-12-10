@@ -1,0 +1,483 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import {
+  KeyRound,
+  CheckCircle,
+  XCircle,
+  Eye,
+  EyeOff,
+  CalendarSync,
+  CalendarPlus,
+  Trash2,
+  Briefcase,
+} from "lucide-react";
+
+interface StaffUser {
+  id: string;
+  fullName: string;
+  email: string;
+  staffProfile?: {
+    calendarSyncChannelId?: string | null;
+    mandatoryRestBlocks?: Array<{ dayOfWeek: number; start: string; end: string; reason?: string }>;
+  } | null;
+}
+
+interface TrainerSession {
+  assignmentId: string;
+  bookedSessionId: string;
+  sessionTitle: string;
+  taskName: string;
+  startTimeUtc: string;
+  endTimeUtc: string;
+  attendanceStatus: string;
+  student: { fullName: string; email: string };
+  zoom: {
+    label: string;
+    meetingUrl: string;
+    passcode: string;
+    hostKey: string;
+  } | null;
+}
+
+interface StaffOtherEvent {
+  id: string;
+  title: string;
+  description: string;
+  sourceModule: string;
+  eventType: string;
+  blocksBooking: boolean;
+  countsTowardHealthRule: boolean;
+  startTimeUtc: string;
+  endTimeUtc: string;
+  externalRefId?: string | null;
+  status: string;
+}
+
+const SOURCE_MODULE_LABELS: Record<string, string> = {
+  INTERNAL_MEETING: "Họp nội bộ / Đào tạo",
+  OPERATIONS: "Vận hành / CSKH",
+  SALES_CONSULTATION: "Tư vấn Sales / Chốt deal",
+  CONTENT_MARKETING: "Quay video / Livestream",
+  PERSONAL_LEAVE: "Nghỉ phép / Việc cá nhân",
+  GOOGLE_CALENDAR: "Google Calendar",
+  OTHER_MODULE: "Phân hệ mở rộng khác",
+};
+
+export default function TrainerPage() {
+  const [staffList, setStaffList] = useState<StaffUser[]>([]);
+  const [selectedStaffId, setSelectedStaffId] = useState("");
+  const [activeTab, setActiveTab] = useState<"coaching" | "other-events">("coaching");
+  const [schedule, setSchedule] = useState<TrainerSession[]>([]);
+  const [otherEvents, setOtherEvents] = useState<StaffOtherEvent[]>([]);
+  const [revealedHostKeys, setRevealedHostKeys] = useState<Record<string, boolean>>({});
+  const [message, setMessage] = useState("");
+
+  // Add cross-module event form
+  const [evtTitle, setEvtTitle] = useState("");
+  const [evtModule, setEvtModule] = useState("INTERNAL_MEETING");
+  const [evtStart, setEvtStart] = useState("");
+  const [evtEnd, setEvtEnd] = useState("");
+  const [evtBlocksBooking, setEvtBlocksBooking] = useState(true);
+  const [evtCountsHealth, setEvtCountsHealth] = useState(true);
+  const [evtRefId, setEvtRefId] = useState("");
+
+  useEffect(() => {
+    fetch("/api/staff")
+      .then((r) => r.json())
+      .then((data) => {
+        if (data.staff) {
+          setStaffList(data.staff);
+          if (data.staff[0]) setSelectedStaffId(data.staff[0].id);
+        }
+      })
+      .catch(() => setMessage("Chưa kết nối cơ sở dữ liệu."));
+  }, []);
+
+  async function loadStaffSchedules(staffId: string) {
+    if (!staffId) return;
+    const [coachRes, evtRes] = await Promise.all([
+      fetch(`/api/trainer/schedule?staffId=${staffId}`).then((r) => r.json()),
+      fetch(`/api/staff/events?staffId=${staffId}`).then((r) => r.json()),
+    ]);
+    if (coachRes.schedule) setSchedule(coachRes.schedule);
+    if (evtRes.events) setOtherEvents(evtRes.events);
+  }
+
+  useEffect(() => {
+    loadStaffSchedules(selectedStaffId);
+  }, [selectedStaffId]);
+
+  async function markAttendance(bookedSessionId: string, status: "COMPLETED" | "NO_SHOW") {
+    const res = await fetch("/api/trainer/attendance", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ bookedSessionId, status }),
+    });
+    if (res.ok) {
+      setMessage(`Đã điểm danh: ${status === "COMPLETED" ? "Hoàn thành" : "Học viên Vắng mặt"} (FR-13).`);
+      setSchedule((prev) =>
+        prev.map((s) => (s.bookedSessionId === bookedSessionId ? { ...s, attendanceStatus: status } : s))
+      );
+    }
+  }
+
+  async function handleAddOtherEvent(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedStaffId || !evtStart || !evtEnd) return;
+    setMessage("");
+
+    const res = await fetch("/api/staff/events", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        staffId: selectedStaffId,
+        title: evtTitle,
+        sourceModule: evtModule,
+        eventType: evtModule === "PERSONAL_LEAVE" ? "LEAVE" : "WORK_TASK",
+        blocksBooking: evtBlocksBooking,
+        countsTowardHealthRule: evtCountsHealth,
+        startTimeUtc: new Date(evtStart).toISOString(),
+        endTimeUtc: new Date(evtEnd).toISOString(),
+        externalRefId: evtRefId.trim() || null,
+      }),
+    });
+
+    const data = await res.json();
+    if (res.ok) {
+      setEvtTitle("");
+      setEvtRefId("");
+      setMessage(
+        "Đã thêm lịch sự kiện/công việc phân hệ khác — khung giờ đã được tự động loại trừ khỏi ma trận booking."
+      );
+      loadStaffSchedules(selectedStaffId);
+    } else {
+      setMessage(data.error ?? "Không thể thêm lịch sự kiện");
+    }
+  }
+
+  async function handleCancelEvent(id: string) {
+    const res = await fetch(`/api/staff/events/${id}`, { method: "DELETE" });
+    if (res.ok) {
+      setMessage("Đã hủy lịch sự kiện và mở lại khung giờ cho booking.");
+      loadStaffSchedules(selectedStaffId);
+    }
+  }
+
+  const currentStaff = staffList.find((s) => s.id === selectedStaffId);
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900">Cổng Giảng Viên &amp; Nhân Sự (Staff)</h1>
+          <p className="text-sm text-slate-500">
+            Lịch Coaching (Host Key + Điểm danh) &amp; Quản lý lịch sự kiện/công việc đa phân hệ để loại trừ khung giờ booking.
+          </p>
+        </div>
+
+        <select
+          value={selectedStaffId}
+          onChange={(e) => setSelectedStaffId(e.target.value)}
+          className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium"
+        >
+          {staffList.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.fullName} ({s.email})
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {message && (
+        <div className="rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm text-indigo-800">
+          {message}
+        </div>
+      )}
+
+      {currentStaff && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
+              <CalendarSync className="h-4 w-4 text-emerald-600" />
+              Đồng bộ Google Calendar 2 chiều (Webhook &lt; 5s) + Lịch Đa Phân Hệ
+            </div>
+            <div className="text-xs text-slate-500">
+              Channel ID: {currentStaff.staffProfile?.calendarSyncChannelId ?? "Chưa kết nối"} •{" "}
+              Khung giờ nghỉ bắt buộc:{" "}
+              {Array.isArray(currentStaff.staffProfile?.mandatoryRestBlocks)
+                ? `${currentStaff.staffProfile.mandatoryRestBlocks.length} khung nghỉ/tuần`
+                : "0"}{" "}
+              • Lịch phân hệ khác đang khóa: <strong>{otherEvents.length}</strong>
+            </div>
+          </div>
+
+          <div className="flex rounded-xl border border-slate-200 bg-slate-50 p-1">
+            <button
+              onClick={() => setActiveTab("coaching")}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                activeTab === "coaching"
+                  ? "bg-indigo-600 text-white"
+                  : "text-slate-600 hover:bg-white"
+              }`}
+            >
+              Lịch Coaching ({schedule.length})
+            </button>
+            <button
+              onClick={() => setActiveTab("other-events")}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                activeTab === "other-events"
+                  ? "bg-indigo-600 text-white"
+                  : "text-slate-600 hover:bg-white"
+              }`}
+            >
+              Lịch phân hệ khác ({otherEvents.length})
+            </button>
+          </div>
+        </div>
+      )}
+
+      {activeTab === "coaching" ? (
+        <div className="space-y-3">
+          <h2 className="font-bold text-slate-900">Lịch Coaching được phân công ({schedule.length})</h2>
+          {schedule.length === 0 ? (
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-500">
+              Chưa có buổi học nào được phân công cho giảng viên này.
+            </div>
+          ) : (
+            schedule.map((item) => {
+              const revealed = Boolean(revealedHostKeys[item.assignmentId]);
+              return (
+                <div
+                  key={item.assignmentId}
+                  className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm flex flex-wrap items-center justify-between gap-4"
+                >
+                  <div className="space-y-1">
+                    <div className="font-bold text-slate-900">{item.sessionTitle}</div>
+                    <div className="text-xs text-slate-600">
+                      Đầu việc: <strong>{item.taskName}</strong> • Học viên: {item.student.fullName} (
+                      {item.student.email})
+                    </div>
+                    <div className="text-xs text-indigo-700 font-medium">
+                      {new Date(item.startTimeUtc).toLocaleString("vi-VN", {
+                        timeZone: "Asia/Ho_Chi_Minh",
+                      })}{" "}
+                      (GMT+7)
+                    </div>
+                    {item.zoom && (
+                      <div className="mt-2 inline-flex flex-wrap items-center gap-3 rounded-lg bg-amber-50 border border-amber-200 px-3 py-1.5 text-xs">
+                        <a
+                          href={item.zoom.meetingUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="font-semibold text-indigo-700 underline"
+                        >
+                          {item.zoom.label}
+                        </a>
+                        <span className="text-slate-600">Pass: {item.zoom.passcode}</span>
+                        <span className="inline-flex items-center gap-1 font-bold text-amber-900">
+                          <KeyRound className="h-3.5 w-3.5" />
+                          Host Key: {revealed ? item.zoom.hostKey : "••••••"}
+                          <button
+                            onClick={() =>
+                              setRevealedHostKeys((p) => ({
+                                ...p,
+                                [item.assignmentId]: !revealed,
+                              }))
+                            }
+                            className="ml-1 text-amber-700 hover:text-amber-950"
+                            title="Hiện/Ẩn Host Key"
+                          >
+                            {revealed ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                          </button>
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">
+                      {item.attendanceStatus}
+                    </span>
+                    <button
+                      onClick={() => markAttendance(item.bookedSessionId, "COMPLETED")}
+                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                    >
+                      <CheckCircle className="h-3.5 w-3.5" />
+                      Hoàn thành
+                    </button>
+                    <button
+                      onClick={() => markAttendance(item.bookedSessionId, "NO_SHOW")}
+                      className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700"
+                    >
+                      <XCircle className="h-3.5 w-3.5" />
+                      Vắng mặt
+                    </button>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      ) : (
+        <div className="grid gap-6 lg:grid-cols-3">
+          <form
+            onSubmit={handleAddOtherEvent}
+            className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-3.5"
+          >
+            <h2 className="font-bold text-slate-900 flex items-center gap-2 text-sm">
+              <CalendarPlus className="h-4 w-4 text-indigo-600" />
+              Thêm Lịch Sự Kiện / Phân Hệ Khác
+            </h2>
+            <div>
+              <label className="block text-xs font-medium text-slate-700">Tên lịch / công việc</label>
+              <input
+                required
+                value={evtTitle}
+                onChange={(e) => setEvtTitle(e.target.value)}
+                placeholder="VD: Họp giao ban / Tư vấn Sales KH VIP"
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700">Phân hệ nguồn (Mở rộng)</label>
+              <select
+                value={evtModule}
+                onChange={(e) => {
+                  setEvtModule(e.target.value);
+                  if (e.target.value === "PERSONAL_LEAVE") setEvtCountsHealth(false);
+                }}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              >
+                {Object.entries(SOURCE_MODULE_LABELS).map(([k, label]) => (
+                  <option key={k} value={k}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="grid grid-cols-1 gap-2.5">
+              <div>
+                <label className="block text-xs font-medium text-slate-700">Bắt đầu</label>
+                <input
+                  type="datetime-local"
+                  required
+                  value={evtStart}
+                  onChange={(e) => setEvtStart(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700">Kết thúc</label>
+                <input
+                  type="datetime-local"
+                  required
+                  value={evtEnd}
+                  onChange={(e) => setEvtEnd(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700">
+                Mã liên kết phân hệ ngoài (Tùy chọn)
+              </label>
+              <input
+                value={evtRefId}
+                onChange={(e) => setEvtRefId(e.target.value)}
+                placeholder="VD: CRM-DEAL-102, TASK-45"
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div className="space-y-2 pt-1 text-xs text-slate-700">
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={evtBlocksBooking}
+                  onChange={(e) => setEvtBlocksBooking(e.target.checked)}
+                />
+                Loại trừ khung giờ khỏi lịch Booking
+              </label>
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={evtCountsHealth}
+                  onChange={(e) => setEvtCountsHealth(e.target.checked)}
+                />
+                Tính vào giới hạn sức khỏe 5h / 1.5h
+              </label>
+            </div>
+            <button className="w-full rounded-lg bg-indigo-600 py-2 text-sm font-semibold text-white hover:bg-indigo-700">
+              Lưu lịch &amp; Chặn khung giờ
+            </button>
+          </form>
+
+          <div className="lg:col-span-2 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <h2 className="font-bold text-slate-900 mb-3 flex items-center gap-2 text-sm">
+              <Briefcase className="h-4 w-4 text-slate-600" />
+              Danh sách Lịch Sự Kiện &amp; Công Việc Phân Hệ Khác ({otherEvents.length})
+            </h2>
+            {otherEvents.length === 0 ? (
+              <p className="py-6 text-sm text-slate-500">
+                Chưa có lịch sự kiện ngoài Coaching nào cho nhân sự này.
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {otherEvents.map((evt) => (
+                  <div
+                    key={evt.id}
+                    className="py-3.5 flex flex-wrap items-center justify-between gap-3"
+                  >
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold text-sm text-slate-900">{evt.title}</span>
+                        <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
+                          {SOURCE_MODULE_LABELS[evt.sourceModule] ?? evt.sourceModule}
+                        </span>
+                      </div>
+                      <div className="text-xs text-slate-600 mt-0.5">
+                        {new Date(evt.startTimeUtc).toLocaleString("vi-VN", {
+                          timeZone: "Asia/Ho_Chi_Minh",
+                        })}{" "}
+                        →{" "}
+                        {new Date(evt.endTimeUtc).toLocaleString("vi-VN", {
+                          timeZone: "Asia/Ho_Chi_Minh",
+                        })}{" "}
+                        (GMT+7)
+                      </div>
+                      <div className="mt-1 flex flex-wrap gap-1.5 text-[11px]">
+                        {evt.blocksBooking && (
+                          <span className="rounded bg-rose-50 px-2 py-0.5 font-medium text-rose-700">
+                            Đang chặn Booking
+                          </span>
+                        )}
+                        {evt.countsTowardHealthRule && (
+                          <span className="rounded bg-amber-50 px-2 py-0.5 font-medium text-amber-800">
+                            Tính quy tắc 5h/1.5h
+                          </span>
+                        )}
+                        {evt.externalRefId && (
+                          <span className="rounded bg-slate-100 px-2 py-0.5 text-slate-600">
+                            Ref: {evt.externalRefId}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <button
+                      onClick={() => handleCancelEvent(evt.id)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Hủy lịch
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
