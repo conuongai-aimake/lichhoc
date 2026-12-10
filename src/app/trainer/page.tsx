@@ -75,6 +75,7 @@ const SOURCE_MODULE_LABELS: Record<string, string> = {
 
 export default function TrainerPage() {
   const [staffList, setStaffList] = useState<StaffUser[]>([]);
+  const [canSelectAll, setCanSelectAll] = useState(false);
   const [selectedStaffId, setSelectedStaffId] = useState("");
   const [activeTab, setActiveTab] = useState<"coaching" | "other-events" | "working-hours">("coaching");
   const [schedule, setSchedule] = useState<TrainerSession[]>([]);
@@ -98,7 +99,12 @@ export default function TrainerPage() {
     const data = await fetch("/api/staff").then((r) => r.json());
     if (data.staff) {
       setStaffList(data.staff);
-      if (!selectedStaffId && data.staff[0]) setSelectedStaffId(data.staff[0].id);
+      setCanSelectAll(Boolean(data.canSelectAll));
+      if (!selectedStaffId) {
+        const own = data.staff.find((s: StaffUser) => s.id === data.currentUserId);
+        if (own) setSelectedStaffId(own.id);
+        else if (data.staff[0]) setSelectedStaffId(data.staff[0].id);
+      }
     }
   }
 
@@ -219,17 +225,23 @@ export default function TrainerPage() {
           </p>
         </div>
 
-        <select
-          value={selectedStaffId}
-          onChange={(e) => setSelectedStaffId(e.target.value)}
-          className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium"
-        >
-          {staffList.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.fullName} ({s.email})
-            </option>
-          ))}
-        </select>
+        {canSelectAll ? (
+          <select
+            value={selectedStaffId}
+            onChange={(e) => setSelectedStaffId(e.target.value)}
+            className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium"
+          >
+            {staffList.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.fullName} ({s.email})
+              </option>
+            ))}
+          </select>
+        ) : currentStaff ? (
+          <div className="rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-900">
+            Hồ sơ của bạn: {currentStaff.fullName} ({currentStaff.email})
+          </div>
+        ) : null}
       </div>
 
       {message && (

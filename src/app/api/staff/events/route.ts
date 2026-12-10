@@ -1,9 +1,10 @@
-import { NextResponse } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { apiErrorResponse, parsePagination } from "@/lib/api-error";
 import { syncWorkEventToSharedCalendar } from "@/lib/google-calendar";
+import { SESSION_COOKIE_NAME, userHasRole, verifySessionToken } from "@/lib/session";
 
 const createEventSchema = z
   .object({
@@ -42,10 +43,24 @@ const createEventSchema = z
  * GET /api/staff/events
  * Truy vấn lịch sự kiện & công việc đa phân hệ của nhân sự (lọc theo staffId, sourceModule, khoảng thời gian).
  */
-export async function GET(req: Request) {
+export async function GET(req: NextRequest) {
   try {
-    const { searchParams } = new URL(req.url);
-    const staffId = searchParams.get("staffId");
+    const token = req.cookies.get(SESSION_COOKIE_NAME)?.value;
+    const actor = await verifySessionToken(token);
+    if (!actor) {
+      return NextResponse.json({ code: "UNAUTHORIZED", error: "Vui lòng đăng nhập." }, { status: 401 });
+    }
+
+    const isAdmin = userHasRole(actor, "ADMIN");
+    const searchParams = req.nextUrl.searchParams;
+    const requestedStaffId = searchParams.get("staffId");
+    if (!isAdmin && requestedStaffId && requestedStaffId !== actor.userId) {
+      return NextResponse.json(
+        { code: "FORBIDDEN", error: "Bạn chỉ có quyền xem lịch sự kiện của chính mình." },
+        { status: 403 }
+      );
+    }
+    const staffId = isAdmin ? requestedStaffId : actor.userId;
     const sourceModule = searchParams.get("sourceModule");
     const includeCancelled = searchParams.get("includeCancelled") === "true";
     const { limit, offset } = parsePagination(searchParams);
@@ -84,8 +99,14 @@ export async function GET(req: Request) {
  * POST /api/staff/events
  * Thêm lịch sự kiện / công việc từ phân hệ khác để loại trừ khung giờ booking và quản lý công việc đa phân hệ.
  */
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
   try {
+    const token = req.cookies.get(SESSION_COOKIE_NAME)?.value;
+    const actor = await verifySessionToken(token);
+    if (!actor) {
+      return NextResponse.json({ code: "UNAUTHORIZED", error: "Vui lòng đăng nhập." }, { status: 401 });
+    }
+
     const body = await req.json();
     const parsed = createEventSchema.safeParse(body);
     if (!parsed.success) {
@@ -96,6 +117,12 @@ export async function POST(req: Request) {
     }
 
     const data = parsed.data;
+    if (!userHasRole(actor, "ADMIN") && data.staffId !== actor.userId) {
+      return NextResponse.json(
+        { code: "FORBIDDEN", error: "Bạn chỉ có quyền thêm sự kiện cho chính mình." },
+        { status: 403 }
+      );
+    }
     const event = await prisma.staffScheduleEvent.create({
       data: {
         staffId: data.staffId,

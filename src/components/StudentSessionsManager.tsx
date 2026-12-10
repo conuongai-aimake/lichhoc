@@ -188,15 +188,19 @@ export function StudentSessionsManager() {
   }
 
   async function handleDelete(s: ManagedSession) {
+    if (s.attendanceStatus === "COMPLETED" || s.attendanceStatus === "NO_SHOW") {
+      setBanner("⚠️ Không thể xóa buổi học đã hoàn thành hoặc đã điểm danh.");
+      return;
+    }
     const ok = window.confirm(
-      `Xác nhận XÓA buổi học "${s.title}" của học viên ${s.enrollment.student.fullName} (${formatGmt7Range(s.startTimeUtc, s.endTimeUtc)})? Thao tác này sẽ gỡ lịch khỏi hệ thống và Lịch chung.`
+      `Xác nhận XÓA lịch buổi học "${s.title}" của học viên ${s.enrollment.student.fullName} (${formatGmt7Range(s.startTimeUtc, s.endTimeUtc)})?\n\nBuổi học sẽ được mở lại về trạng thái chưa đặt trên Magic Link để học viên chọn lịch mới, và gỡ khỏi Lịch chung.`
     );
     if (!ok) return;
     setBanner("");
     const res = await fetch(`/api/booked-sessions/${s.id}`, { method: "DELETE" });
     const data = await res.json();
     if (res.ok) {
-      setBanner(`🗑️ Đã xóa buổi học "${s.title}" và gỡ khỏi Freedom – Lịch chung.`);
+      setBanner(`🗑️ Đã xóa lịch "${s.title}", mở lại trên Magic Link học viên & gỡ khỏi Freedom – Lịch chung.`);
       if (editingSession?.id === s.id) setEditingSession(null);
       if (rescheduleTarget?.id === s.id) setRescheduleTarget(null);
       await loadSessions();
@@ -812,13 +816,22 @@ export function StudentSessionsManager() {
                             <RefreshCw className="h-3 w-3" />
                             Dời lịch
                           </button>
-                          <button
-                            onClick={() => void handleDelete(s)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
-                          >
-                            <Trash2 className="h-3 w-3" />
-                            Xóa
-                          </button>
+                          {s.attendanceStatus !== "COMPLETED" && s.attendanceStatus !== "NO_SHOW" ? (
+                            <button
+                              onClick={() => void handleDelete(s)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              Xóa
+                            </button>
+                          ) : (
+                            <span
+                              title="Chỉ được xóa buổi học học viên chưa tham gia"
+                              className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-100 px-2 py-1 text-[10px] font-medium text-slate-400 cursor-not-allowed"
+                            >
+                              Đã tham gia
+                            </span>
+                          )}
                         </div>
                       </td>
                     </tr>

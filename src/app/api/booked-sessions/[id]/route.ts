@@ -222,7 +222,11 @@ export async function PATCH(
 }
 
 /**
- * Xóa buổi học đã lên lịch của học viên & gỡ khỏi Lịch chung (ghi AuditLog).
+ * Xóa lịch buổi học chưa tham gia của học viên:
+ * - Chặn tuyệt đối nếu buổi học đã hoàn thành (COMPLETED) hoặc đã điểm danh vắng (NO_SHOW).
+ * - Đưa buổi học về trạng thái chưa chọn khung giờ (startTimeUtc = null, gỡ phân công/Zoom) & mở lại `isInitialBooked = false`
+ *   để Magic Link của học viên lập tức cập nhật và cho phép đặt lại lịch mới.
+ * - Gỡ sự kiện khỏi Freedom – Lịch chung và ghi AuditLog.
  */
 export async function DELETE(
   req: NextRequest,
@@ -250,6 +254,18 @@ export async function DELETE(
       return NextResponse.json({ code: "NOT_FOUND", error: "Không tìm thấy buổi học cần xóa." }, { status: 404 });
     }
 
+    // Chỉ cho phép xóa lịch của buổi học học viên CHƯA THAM GIA
+    if (existing.attendanceStatus === "COMPLETED" || existing.attendanceStatus === "NO_SHOW") {
+      return NextResponse.json(
+        {
+          code: "CANNOT_DELETE_ATTENDED_SESSION",
+          error:
+            "Chỉ được xóa lịch của buổi học học viên chưa tham gia. Buổi học đã hoàn thành hoặc đã điểm danh không thể xóa.",
+        },
+        { status: 400 }
+      );
+    }
+
     const lockKey = `session:delete:${id}`;
     const lock = await acquireDistributedLock(lockKey, 15);
     if (!lock.acquired) {
@@ -261,18 +277,43 @@ export async function DELETE(
 
     try {
       await prisma.$transaction([
-        prisma.bookedSession.delete({ where: { id } }),
+        prisma.sessionTaskAssignment.deleteMany({ where: { bookedSessionId: id } }),
+        prisma.reminderLog.deleteMany({ where: { bookedSessionId: id } }),
+        prisma.bookedSession.update({
+          where: { id },
+          data: {
+            startTimeUtc: null,
+            endTimeUtc: null,
+            actualEndTimeUtc: null,
+            plannedDurationMinutes: null,
+            actualDurationMinutes: null,
+            overtimeMinutes: 0,
+            overtimeOverlapAlert: false,
+            zoomId: null,
+            masterEventId: null,
+            studentCalendarEventId: null,
+            trainerCalendarEventId: null,
+            attendanceStatus: "PENDING",
+          },
+        }),
+        prisma.enrollment.update({
+          where: { id: existing.enrollmentId },
+          data: {
+            isInitialBooked: false,
+            status: "PENDING_BOOKING",
+          },
+        }),
         prisma.auditLog.create({
           data: {
             actorId: actor.userId,
-            action: "SESSION_DELETED",
+            action: "SESSION_CLEARED_FOR_REBOOK",
             targetType: "BOOKED_SESSION",
             targetId: id,
             details: {
               title: existing.title,
               sequenceOrder: existing.sequenceOrder,
               studentName: existing.enrollment.student.fullName,
-              startTimeUtc: existing.startTimeUtc?.toISOString() ?? null,
+              clearedStartTimeUtc: existing.startTimeUtc?.toISOString() ?? null,
             },
           },
         }),
@@ -291,7 +332,7 @@ export async function DELETE(
       }
     }
 
-    return NextResponse.json({ deleted: true, id });
+    return NextResponse.json({ deleted: true, id, reopenedMagicLink: true });
   } catch (error) {
     return apiErrorResponse("SESSION_DELETE_FAILED", "Không thể xóa buổi học.", 500, error);
   }

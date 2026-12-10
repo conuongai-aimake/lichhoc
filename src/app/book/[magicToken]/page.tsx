@@ -23,7 +23,16 @@ interface BookedSessionItem {
   startTimeUtc: string | null;
   endTimeUtc: string | null;
   attendanceStatus: string;
-  zoom?: { label: string; meetingUrl: string; passcode: string } | null;
+  zoomId?: string | null;
+  masterEventId?: string | null;
+  zoom?: { id?: string; label: string; meetingUrl: string; passcode: string } | null;
+  assignments?: Array<{
+    taskId: string;
+    staffId: string;
+    startTimeUtc: string;
+    endTimeUtc: string;
+    staff?: { id: string; fullName: string };
+  }>;
 }
 
 interface EnrollmentData {
@@ -120,7 +129,9 @@ export default function StudentBookingPage() {
 
   async function refreshEnrollment(): Promise<EnrollmentData | null> {
     if (!magicToken) return null;
-    const data = await fetch(`/api/booking/magic/${magicToken}`).then((r) => r.json());
+    const data = await fetch(`/api/booking/magic/${magicToken}`, { cache: "no-store" }).then((r) =>
+      r.json()
+    );
     if (data.enrollment) {
       setEnrollment(data.enrollment);
       return data.enrollment as EnrollmentData;
@@ -134,7 +145,30 @@ export default function StudentBookingPage() {
     refreshEnrollment()
       .then((loaded) => {
         if (loaded && !loaded.isInitialBooked) {
-          void scanSlots(1, {}, 0, loaded);
+          // Giữ lại các buổi đã có lịch vào giỏ lịch nếu chỉ có 1 vài buổi bị xóa/mở lại
+          const prefilledCart: Record<number, SlotOption> = {};
+          for (const s of loaded.bookedSessions) {
+            if (s.startTimeUtc && s.endTimeUtc) {
+              prefilledCart[s.sequenceOrder] = {
+                startUtc: s.startTimeUtc,
+                endUtc: s.endTimeUtc,
+                zoomId: s.zoom?.id ?? s.zoomId ?? null,
+                zoomLabel: s.zoom?.label,
+                masterEventId: s.masterEventId ?? null,
+                assignments: (s.assignments ?? []).map((a) => ({
+                  taskId: a.taskId,
+                  staffId: a.staffId,
+                  staffName: a.staff?.fullName ?? "Giảng viên",
+                  startUtc: a.startTimeUtc,
+                  endUtc: a.endTimeUtc,
+                })),
+              };
+            }
+          }
+          setCart(prefilledCart);
+          const firstUnbooked = loaded.bookedSessions.find((s) => !s.startTimeUtc);
+          const startOrder = firstUnbooked?.sequenceOrder ?? 1;
+          void scanSlots(startOrder, prefilledCart, 0, loaded);
         }
       })
       .catch(() => setMessage("Không thể kết nối máy chủ."));
