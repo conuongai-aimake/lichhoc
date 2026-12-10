@@ -12,6 +12,8 @@ import {
   FileClock,
   CheckCircle2,
   AlertTriangle,
+  Pencil,
+  Trash2,
 } from "lucide-react";
 
 interface DirectoryUser {
@@ -76,6 +78,35 @@ export function AdminUserDirectory({ tasks }: { tasks: Array<{ id: string; name:
   const [permTemplates, setPermTemplates] = useState(true);
   const [permFee, setPermFee] = useState(true);
   const [permReportOnly, setPermReportOnly] = useState(false);
+
+  // Inline Edit User state
+  const [editingUserId, setEditingUserId] = useState<string | null>(null);
+  const [editUserForm, setEditUserForm] = useState({ fullName: "", phoneZalo: "", feeBalanceVnd: 0 });
+
+  async function handleSaveUserEdit(id: string) {
+    const res = await fetch(`/api/users/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(editUserForm),
+    });
+    if (res.ok) {
+      setEditingUserId(null);
+      setNotice("Đã cập nhật thông tin tài khoản.");
+      loadDirectory();
+    } else {
+      const err = await res.json();
+      setNotice(err.error ?? "Lỗi cập nhật tài khoản");
+    }
+  }
+
+  async function handleDeactivateUser(u: DirectoryUser) {
+    if (!confirm(`Vô hiệu hóa / khóa tài khoản "${u.fullName}"?`)) return;
+    const res = await fetch(`/api/users/${u.id}`, { method: "DELETE" });
+    if (res.ok) {
+      setNotice(`Đã vô hiệu hóa tài khoản ${u.fullName}.`);
+      loadDirectory();
+    }
+  }
 
   async function loadDirectory() {
     const [uRes, aRes, pRes] = await Promise.all([
@@ -444,37 +475,97 @@ export function AdminUserDirectory({ tasks }: { tasks: Array<{ id: string; name:
                     )}
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
-                    {u.role === "STAFF" && (
+                  <div className="flex flex-col items-end gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {u.role === "STAFF" && (
+                        <button
+                          onClick={() => toggleStaffStatus(u)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" />
+                          {u.status === "ACTIVE" ? "Đặt On Leave" : "Kích hoạt lại"}
+                        </button>
+                      )}
+                      {u.role === "STUDENT" && (
+                        <>
+                          <button
+                            onClick={() => regenerateMagicLink(u.id)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                          >
+                            <KeyRound className="h-3.5 w-3.5" />
+                            Cấp lại Magic Link
+                          </button>
+                          <button
+                            onClick={() => toggleBookingLock(u)}
+                            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold ${
+                              u.bookingLocked
+                                ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                                : "bg-rose-50 text-rose-700 hover:bg-rose-100"
+                            }`}
+                          >
+                            {u.bookingLocked ? <Unlock className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
+                            {u.bookingLocked ? "Mở khóa" : "Khóa đặt lịch"}
+                          </button>
+                        </>
+                      )}
                       <button
-                        onClick={() => toggleStaffStatus(u)}
+                        onClick={() => {
+                          setEditingUserId(u.id);
+                          setEditUserForm({
+                            fullName: u.fullName,
+                            phoneZalo: u.phoneZalo ?? "",
+                            feeBalanceVnd: u.feeBalanceVnd ?? 0,
+                          });
+                        }}
                         className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                       >
-                        <RefreshCw className="h-3.5 w-3.5" />
-                        {u.status === "ACTIVE" ? "Đặt On Leave" : "Kích hoạt lại"}
+                        <Pencil className="h-3 w-3" /> Sửa
                       </button>
-                    )}
-                    {u.role === "STUDENT" && (
-                      <>
+                      <button
+                        onClick={() => handleDeactivateUser(u)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                      >
+                        <Trash2 className="h-3 w-3" /> Xóa
+                      </button>
+                    </div>
+                    {editingUserId === u.id && (
+                      <div className="flex flex-wrap items-center gap-2 rounded-xl bg-slate-50 p-2 text-xs">
+                        <input
+                          value={editUserForm.fullName}
+                          onChange={(e) => setEditUserForm((p) => ({ ...p, fullName: e.target.value }))}
+                          placeholder="Họ tên"
+                          className="rounded border border-slate-300 bg-white px-2 py-1"
+                        />
+                        <input
+                          value={editUserForm.phoneZalo}
+                          onChange={(e) => setEditUserForm((p) => ({ ...p, phoneZalo: e.target.value }))}
+                          placeholder="SĐT/Zalo"
+                          className="w-28 rounded border border-slate-300 bg-white px-2 py-1"
+                        />
+                        {u.role === "STUDENT" && (
+                          <input
+                            type="number"
+                            value={editUserForm.feeBalanceVnd}
+                            onChange={(e) =>
+                              setEditUserForm((p) => ({ ...p, feeBalanceVnd: Number(e.target.value) }))
+                            }
+                            placeholder="Công nợ VND"
+                            className="w-28 rounded border border-slate-300 bg-white px-2 py-1"
+                          />
+                        )}
                         <button
-                          onClick={() => regenerateMagicLink(u.id)}
-                          className="inline-flex items-center gap-1 rounded-lg bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                          onClick={() => handleSaveUserEdit(u.id)}
+                          className="rounded bg-indigo-600 px-3 py-1 font-semibold text-white"
                         >
-                          <KeyRound className="h-3.5 w-3.5" />
-                          Cấp lại Magic Link
+                          Lưu
                         </button>
                         <button
-                          onClick={() => toggleBookingLock(u)}
-                          className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold ${
-                            u.bookingLocked
-                              ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-                              : "bg-rose-50 text-rose-700 hover:bg-rose-100"
-                          }`}
+                          onClick={() => setEditingUserId(null)}
+                          className="rounded border border-slate-300 bg-white px-2 py-1 text-slate-600"
                         >
-                          {u.bookingLocked ? <Unlock className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
-                          {u.bookingLocked ? "Mở khóa" : "Khóa đặt lịch"}
+                          Hủy
                         </button>
-                      </>
+                      </div>
                     )}
                   </div>
                 </div>

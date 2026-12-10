@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Plus, Video, Layers, Briefcase, Settings2, CalendarDays, Trash2, Users } from "lucide-react";
+import { Plus, Video, Layers, Briefcase, Settings2, CalendarDays, Trash2, Users, Pencil } from "lucide-react";
 import { AdminUserDirectory } from "@/components/AdminUserDirectory";
 
 interface TaskItem {
@@ -104,6 +104,128 @@ export default function AdminPage() {
   const [evtTiers, setEvtTiers] = useState<string[]>(["PRO", "ELITE"]);
   const [evtTaskIds, setEvtTaskIds] = useState<string[]>([]);
   const [evtTrainerIds, setEvtTrainerIds] = useState<string[]>([]);
+
+  // Inline Edit states for Task / Zoom / Template / Event cards
+  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
+  const [editTaskForm, setEditTaskForm] = useState({ name: "", durationMinutes: 60, bufferMinutes: 10 });
+  const [editingZoomId, setEditingZoomId] = useState<string | null>(null);
+  const [editZoomForm, setEditZoomForm] = useState({ label: "", passcode: "", capacityTier: 100 as 100 | 300 | 500 });
+  const [editingTplId, setEditingTplId] = useState<string | null>(null);
+  const [editTplForm, setEditTplForm] = useState({ name: "", tier: "PRO", maxSessionsPerWeek: 2, freeRescheduleLimit: 2 });
+  const [editingEvtId, setEditingEvtId] = useState<string | null>(null);
+  const [editEvtForm, setEditEvtForm] = useState({ title: "", maxCapacity: 30 });
+
+  async function handleSaveTaskEdit(id: string) {
+    const res = await fetch(`/api/tasks/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(editTaskForm),
+    });
+    if (res.ok) {
+      setEditingTaskId(null);
+      setMessage("Đã cập nhật đầu việc.");
+      loadAll();
+    } else {
+      const err = await res.json();
+      setMessage(err.error ?? "Lỗi cập nhật đầu việc");
+    }
+  }
+
+  async function handleDeleteTask(id: string) {
+    if (!confirm("Xóa đầu việc này khỏi Kho đầu việc?")) return;
+    const res = await fetch(`/api/tasks/${id}`, { method: "DELETE" });
+    const data = await res.json();
+    if (res.ok) {
+      setMessage("Đã xóa đầu việc.");
+      loadAll();
+    } else {
+      setMessage(data.error ?? "Không thể xóa đầu việc");
+    }
+  }
+
+  async function handleSaveZoomEdit(id: string) {
+    const res = await fetch(`/api/zoom-pool/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(editZoomForm),
+    });
+    if (res.ok) {
+      setEditingZoomId(null);
+      setMessage("Đã cập nhật phòng One Zoom.");
+      loadAll();
+    } else {
+      const err = await res.json();
+      setMessage(err.error ?? "Lỗi cập nhật phòng Zoom");
+    }
+  }
+
+  async function handleDeleteZoom(id: string) {
+    if (!confirm("Xóa phòng One Zoom này?")) return;
+    const res = await fetch(`/api/zoom-pool/${id}`, { method: "DELETE" });
+    if (res.ok) {
+      setMessage("Đã xóa phòng One Zoom.");
+      loadAll();
+    } else {
+      const err = await res.json();
+      setMessage(err.error ?? "Không thể xóa phòng Zoom");
+    }
+  }
+
+  async function handleSaveTplEdit(id: string) {
+    const res = await fetch(`/api/templates/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(editTplForm),
+    });
+    if (res.ok) {
+      setEditingTplId(null);
+      setMessage("Đã cập nhật Program Template.");
+      loadAll();
+    } else {
+      const err = await res.json();
+      setMessage(err.error ?? "Lỗi cập nhật Template");
+    }
+  }
+
+  async function handleDeleteTpl(id: string) {
+    if (!confirm("Xóa Program Template này?")) return;
+    const res = await fetch(`/api/templates/${id}`, { method: "DELETE" });
+    const data = await res.json();
+    if (res.ok) {
+      setMessage("Đã xóa Program Template.");
+      loadAll();
+    } else {
+      setMessage(data.error ?? "Không thể xóa Template");
+    }
+  }
+
+  async function handleSaveEvtEdit(id: string) {
+    const res = await fetch(`/api/master-events/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(editEvtForm),
+    });
+    if (res.ok) {
+      setEditingEvtId(null);
+      setMessage("Đã cập nhật Sự kiện định kỳ.");
+      loadAll();
+    } else {
+      const err = await res.json();
+      setMessage(err.error ?? "Lỗi cập nhật sự kiện");
+    }
+  }
+
+  async function handleDeleteEvt(id: string) {
+    if (!confirm("Xóa Sự kiện định kỳ này?")) return;
+    const res = await fetch(`/api/master-events/${id}`, { method: "DELETE" });
+    if (res.ok) {
+      setMessage("Đã xóa Sự kiện định kỳ.");
+      loadAll();
+    } else {
+      const err = await res.json();
+      setMessage(err.error ?? "Không thể xóa sự kiện");
+    }
+  }
 
   async function loadAll() {
     try {
@@ -383,19 +505,77 @@ export default function AdminPage() {
                 <p className="py-6 text-sm text-slate-500">Chưa có đầu việc nào (chạy seed hoặc tạo mới).</p>
               ) : (
                 tasks.map((t) => (
-                  <div key={t.id} className="flex items-center justify-between py-3">
-                    <div>
-                      <div className="font-semibold text-sm text-slate-900">{t.name}</div>
-                      <div className="text-xs text-slate-500">{t.description || "Đầu việc chuẩn"}</div>
+                  <div key={t.id} className="py-3 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="font-semibold text-sm text-slate-900">{t.name}</div>
+                        <div className="text-xs text-slate-500">{t.description || "Đầu việc chuẩn"}</div>
+                      </div>
+                      <div className="flex items-center gap-2 text-xs">
+                        <span className="rounded-full bg-indigo-50 px-2.5 py-1 font-semibold text-indigo-700">
+                          {t.durationMinutes} phút
+                        </span>
+                        <span className="rounded-full bg-slate-100 px-2.5 py-1 text-slate-600">
+                          Buffer {t.bufferMinutes}p
+                        </span>
+                        <button
+                          onClick={() => {
+                            setEditingTaskId(t.id);
+                            setEditTaskForm({
+                              name: t.name,
+                              durationMinutes: t.durationMinutes,
+                              bufferMinutes: t.bufferMinutes,
+                            });
+                          }}
+                          className="rounded-lg border border-slate-300 px-2 py-1 text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1"
+                        >
+                          <Pencil className="h-3 w-3" /> Sửa
+                        </button>
+                        <button
+                          onClick={() => handleDeleteTask(t.id)}
+                          className="rounded-lg border border-rose-200 px-2 py-1 text-rose-700 hover:bg-rose-50 inline-flex items-center gap-1"
+                        >
+                          <Trash2 className="h-3 w-3" /> Xóa
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2 text-xs">
-                      <span className="rounded-full bg-indigo-50 px-2.5 py-1 font-semibold text-indigo-700">
-                        {t.durationMinutes} phút
-                      </span>
-                      <span className="rounded-full bg-slate-100 px-2.5 py-1 text-slate-600">
-                        Buffer {t.bufferMinutes}p
-                      </span>
-                    </div>
+                    {editingTaskId === t.id && (
+                      <div className="flex flex-wrap items-center gap-2 rounded-xl bg-slate-50 p-2.5 text-xs">
+                        <input
+                          value={editTaskForm.name}
+                          onChange={(e) => setEditTaskForm((p) => ({ ...p, name: e.target.value }))}
+                          className="flex-1 min-w-[160px] rounded border border-slate-300 bg-white px-2 py-1"
+                        />
+                        <input
+                          type="number"
+                          value={editTaskForm.durationMinutes}
+                          onChange={(e) =>
+                            setEditTaskForm((p) => ({ ...p, durationMinutes: Number(e.target.value) }))
+                          }
+                          className="w-20 rounded border border-slate-300 bg-white px-2 py-1"
+                        />
+                        <input
+                          type="number"
+                          value={editTaskForm.bufferMinutes}
+                          onChange={(e) =>
+                            setEditTaskForm((p) => ({ ...p, bufferMinutes: Number(e.target.value) }))
+                          }
+                          className="w-20 rounded border border-slate-300 bg-white px-2 py-1"
+                        />
+                        <button
+                          onClick={() => handleSaveTaskEdit(t.id)}
+                          className="rounded bg-indigo-600 px-3 py-1 font-semibold text-white"
+                        >
+                          Lưu
+                        </button>
+                        <button
+                          onClick={() => setEditingTaskId(null)}
+                          className="rounded border border-slate-300 bg-white px-2.5 py-1 text-slate-600"
+                        >
+                          Hủy
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ))
               )}
@@ -498,16 +678,79 @@ export default function AdminPage() {
               <h2 className="font-bold text-slate-900 mb-3">Kho Link One Zoom ({rooms.length})</h2>
               <div className="divide-y divide-slate-100">
                 {rooms.map((r) => (
-                  <div key={r.id} className="flex items-center justify-between py-3 text-sm">
-                    <div>
-                      <div className="font-semibold text-slate-900">{r.label}</div>
-                      <div className="text-xs text-slate-500">
-                        ID: {r.meetingId} • Pass: {r.passcode} • Host Key: •••••• (AES-256-GCM)
+                  <div key={r.id} className="py-3 text-sm space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="font-semibold text-slate-900">{r.label}</div>
+                        <div className="text-xs text-slate-500">
+                          ID: {r.meetingId} • Pass: {r.passcode} • Host Key: •••••• (AES-256-GCM)
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 text-xs">
+                        <span className="rounded-full bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-700">
+                          Tier {r.capacityTier}
+                        </span>
+                        <button
+                          onClick={() => {
+                            setEditingZoomId(r.id);
+                            setEditZoomForm({
+                              label: r.label,
+                              passcode: r.passcode,
+                              capacityTier: r.capacityTier as 100 | 300 | 500,
+                            });
+                          }}
+                          className="rounded-lg border border-slate-300 px-2 py-1 text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1"
+                        >
+                          <Pencil className="h-3 w-3" /> Sửa
+                        </button>
+                        <button
+                          onClick={() => handleDeleteZoom(r.id)}
+                          className="rounded-lg border border-rose-200 px-2 py-1 text-rose-700 hover:bg-rose-50 inline-flex items-center gap-1"
+                        >
+                          <Trash2 className="h-3 w-3" /> Xóa
+                        </button>
                       </div>
                     </div>
-                    <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">
-                      Tier {r.capacityTier}
-                    </span>
+                    {editingZoomId === r.id && (
+                      <div className="flex flex-wrap items-center gap-2 rounded-xl bg-slate-50 p-2.5 text-xs">
+                        <input
+                          value={editZoomForm.label}
+                          onChange={(e) => setEditZoomForm((p) => ({ ...p, label: e.target.value }))}
+                          className="flex-1 min-w-[160px] rounded border border-slate-300 bg-white px-2 py-1"
+                        />
+                        <input
+                          value={editZoomForm.passcode}
+                          onChange={(e) => setEditZoomForm((p) => ({ ...p, passcode: e.target.value }))}
+                          className="w-24 rounded border border-slate-300 bg-white px-2 py-1"
+                        />
+                        <select
+                          value={editZoomForm.capacityTier}
+                          onChange={(e) =>
+                            setEditZoomForm((p) => ({
+                              ...p,
+                              capacityTier: Number(e.target.value) as 100 | 300 | 500,
+                            }))
+                          }
+                          className="rounded border border-slate-300 bg-white px-2 py-1"
+                        >
+                          <option value={100}>100</option>
+                          <option value={300}>300</option>
+                          <option value={500}>500</option>
+                        </select>
+                        <button
+                          onClick={() => handleSaveZoomEdit(r.id)}
+                          className="rounded bg-indigo-600 px-3 py-1 font-semibold text-white"
+                        >
+                          Lưu
+                        </button>
+                        <button
+                          onClick={() => setEditingZoomId(null)}
+                          className="rounded border border-slate-300 bg-white px-2.5 py-1 text-slate-600"
+                        >
+                          Hủy
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -741,13 +984,80 @@ export default function AdminPage() {
               </div>
             ) : (
               templates.map((tpl) => (
-                <div key={tpl.id} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                  <div className="flex items-center justify-between">
+                <div key={tpl.id} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-2">
+                  <div className="flex items-start justify-between gap-2">
                     <h3 className="font-bold text-slate-900">{tpl.name}</h3>
-                    <span className="rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-bold text-indigo-700">
-                      {tpl.tier} • {tpl.durationPreset}
-                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-bold text-indigo-700">
+                        {tpl.tier} • {tpl.durationPreset}
+                      </span>
+                      <button
+                        onClick={() => {
+                          setEditingTplId(tpl.id);
+                          setEditTplForm({
+                            name: tpl.name,
+                            tier: tpl.tier,
+                            maxSessionsPerWeek: tpl.maxSessionsPerWeek,
+                            freeRescheduleLimit: tpl.freeRescheduleLimit,
+                          });
+                        }}
+                        className="rounded-lg border border-slate-300 p-1.5 text-slate-600 hover:bg-slate-50"
+                        title="Sửa gói"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        onClick={() => handleDeleteTpl(tpl.id)}
+                        className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50"
+                        title="Xóa gói"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
+                  {editingTplId === tpl.id && (
+                    <div className="rounded-xl bg-slate-50 p-3 space-y-2 text-xs border border-slate-200">
+                      <input
+                        value={editTplForm.name}
+                        onChange={(e) => setEditTplForm((p) => ({ ...p, name: e.target.value }))}
+                        className="w-full rounded border border-slate-300 bg-white px-2 py-1"
+                      />
+                      <div className="flex flex-wrap gap-2">
+                        <select
+                          value={editTplForm.tier}
+                          onChange={(e) => setEditTplForm((p) => ({ ...p, tier: e.target.value }))}
+                          className="rounded border border-slate-300 bg-white px-2 py-1"
+                        >
+                          <option value="COMMUNITY">COMMUNITY</option>
+                          <option value="PRO">PRO</option>
+                          <option value="ELITE">ELITE</option>
+                          <option value="COACHING">COACHING</option>
+                          <option value="ONBOARDING">ONBOARDING</option>
+                        </select>
+                        <input
+                          type="number"
+                          value={editTplForm.maxSessionsPerWeek}
+                          onChange={(e) =>
+                            setEditTplForm((p) => ({ ...p, maxSessionsPerWeek: Number(e.target.value) }))
+                          }
+                          className="w-16 rounded border border-slate-300 bg-white px-2 py-1"
+                          title="Buổi/tuần"
+                        />
+                        <button
+                          onClick={() => handleSaveTplEdit(tpl.id)}
+                          className="rounded bg-indigo-600 px-3 py-1 font-semibold text-white"
+                        >
+                          Lưu
+                        </button>
+                        <button
+                          onClick={() => setEditingTplId(null)}
+                          className="rounded border border-slate-300 bg-white px-2.5 py-1 text-slate-600"
+                        >
+                          Hủy
+                        </button>
+                      </div>
+                    </div>
+                  )}
                   <div className="mt-2 flex flex-wrap gap-2 text-xs text-slate-600">
                     <span>Tối đa {tpl.maxSessionsPerWeek} buổi/tuần</span>
                     <span>•</span>
@@ -955,13 +1265,59 @@ export default function AdminPage() {
                       </div>
                     )}
                   </div>
-                  <div className="flex items-center gap-2 text-xs">
-                    <span className="rounded-full bg-purple-50 px-2.5 py-0.5 font-semibold text-purple-700">
-                      {ev.eventType}
-                    </span>
-                    <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-700">
-                      {ev._count?.bookedSessions ?? 0}/{ev.maxCapacity} chỗ
-                    </span>
+                  <div className="flex flex-col items-end gap-2">
+                    <div className="flex items-center gap-2 text-xs">
+                      <span className="rounded-full bg-purple-50 px-2.5 py-0.5 font-semibold text-purple-700">
+                        {ev.eventType}
+                      </span>
+                      <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-700">
+                        {ev._count?.bookedSessions ?? 0}/{ev.maxCapacity} chỗ
+                      </span>
+                      <button
+                        onClick={() => {
+                          setEditingEvtId(ev.id);
+                          setEditEvtForm({ title: ev.title, maxCapacity: ev.maxCapacity });
+                        }}
+                        className="rounded-lg border border-slate-300 px-2 py-1 text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1"
+                      >
+                        <Pencil className="h-3 w-3" /> Sửa
+                      </button>
+                      <button
+                        onClick={() => handleDeleteEvt(ev.id)}
+                        className="rounded-lg border border-rose-200 px-2 py-1 text-rose-700 hover:bg-rose-50 inline-flex items-center gap-1"
+                      >
+                        <Trash2 className="h-3 w-3" /> Xóa
+                      </button>
+                    </div>
+                    {editingEvtId === ev.id && (
+                      <div className="flex flex-wrap items-center gap-2 rounded-xl bg-slate-50 p-2 text-xs">
+                        <input
+                          value={editEvtForm.title}
+                          onChange={(e) => setEditEvtForm((p) => ({ ...p, title: e.target.value }))}
+                          className="rounded border border-slate-300 bg-white px-2 py-1"
+                        />
+                        <input
+                          type="number"
+                          value={editEvtForm.maxCapacity}
+                          onChange={(e) =>
+                            setEditEvtForm((p) => ({ ...p, maxCapacity: Number(e.target.value) }))
+                          }
+                          className="w-20 rounded border border-slate-300 bg-white px-2 py-1"
+                        />
+                        <button
+                          onClick={() => handleSaveEvtEdit(ev.id)}
+                          className="rounded bg-indigo-600 px-3 py-1 font-semibold text-white"
+                        >
+                          Lưu
+                        </button>
+                        <button
+                          onClick={() => setEditingEvtId(null)}
+                          className="rounded border border-slate-300 bg-white px-2 py-1 text-slate-600"
+                        >
+                          Hủy
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
               ))}

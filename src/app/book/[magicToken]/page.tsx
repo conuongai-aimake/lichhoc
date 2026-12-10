@@ -294,7 +294,8 @@ export default function StudentBookingPage() {
 
       {!enrollment ? (
         <div className="rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-600">
-          Để trải nghiệm luồng Học viên, hãy vào mục <strong>CSKH (Operator)</strong> tạo 1 hồ sơ ghi danh và bấm <strong>Mở trang đặt lịch</strong> (Magic Link).
+          Liên kết đặt lịch (Magic Link) không hợp lệ hoặc đã hết hạn. Vui lòng liên hệ bộ phận hỗ
+          trợ để được cấp lại Magic Link cá nhân của bạn.
         </div>
       ) : (
         <div className="grid gap-6 lg:grid-cols-3 pb-24 lg:pb-0">
