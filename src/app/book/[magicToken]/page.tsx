@@ -60,6 +60,39 @@ interface SlotOption {
   }>;
 }
 
+/**
+ * Hiển thị đầy đủ khung thời gian buổi học (giờ bắt đầu → giờ kết thúc, ngày & tổng thời lượng).
+ */
+function formatSessionRange(
+  startIso: string | null | undefined,
+  endIso: string | null | undefined,
+  timeZone: string
+): string {
+  if (!startIso) return "—";
+  const start = new Date(startIso);
+  const startTime = start.toLocaleTimeString("vi-VN", {
+    timeZone,
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  const datePart = start.toLocaleDateString("vi-VN", {
+    timeZone,
+    weekday: "short",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  });
+  if (!endIso) return `${startTime} • ${datePart}`;
+  const end = new Date(endIso);
+  const endTime = end.toLocaleTimeString("vi-VN", {
+    timeZone,
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  const durationMin = Math.max(1, Math.round((end.getTime() - start.getTime()) / 60_000));
+  return `${startTime} – ${endTime} • ${datePart} (${durationMin} phút)`;
+}
+
 export default function StudentBookingPage() {
   const params = useParams<{ magicToken: string }>();
   const magicToken = params?.magicToken ?? "";
@@ -71,6 +104,7 @@ export default function StudentBookingPage() {
   const [cartExpiresAt, setCartExpiresAt] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [loadingSlots, setLoadingSlots] = useState(false);
+  const [bookingWindowOffsetDays, setBookingWindowOffsetDays] = useState(0);
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
 
   // Interactive Reschedule / Domino state (FR-08, FR-09, FR-10) — luôn chọn từ khung giờ khả dụng thực tế
@@ -84,45 +118,75 @@ export default function StudentBookingPage() {
   const [loadingDominoOrder, setLoadingDominoOrder] = useState<number | null>(null);
   const [submittingReschedule, setSubmittingReschedule] = useState(false);
 
-  async function refreshEnrollment() {
-    if (!magicToken) return;
+  async function refreshEnrollment(): Promise<EnrollmentData | null> {
+    if (!magicToken) return null;
     const data = await fetch(`/api/booking/magic/${magicToken}`).then((r) => r.json());
-    if (data.enrollment) setEnrollment(data.enrollment);
-    else setMessage(data.error ?? "Không tìm thấy hồ sơ đặt lịch cho Magic Link này.");
+    if (data.enrollment) {
+      setEnrollment(data.enrollment);
+      return data.enrollment as EnrollmentData;
+    }
+    setMessage(data.error ?? "Không tìm thấy hồ sơ đặt lịch cho Magic Link này.");
+    return null;
   }
 
   useEffect(() => {
     setBrowserTz(Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Ho_Chi_Minh");
-    refreshEnrollment().catch(() => setMessage("Không thể kết nối máy chủ."));
+    refreshEnrollment()
+      .then((loaded) => {
+        if (loaded && !loaded.isInitialBooked) {
+          void scanSlots(1, {}, 0, loaded);
+        }
+      })
+      .catch(() => setMessage("Không thể kết nối máy chủ."));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [magicToken]);
 
-  async function scanSlots(sequenceOrder: number) {
-    if (!enrollment) return;
+  async function scanSlots(
+    sequenceOrder: number,
+    cartOverride?: Record<number, SlotOption>,
+    offsetDays = 0,
+    enrollmentOverride?: EnrollmentData
+  ) {
+    const activeEnrollment = enrollmentOverride ?? enrollment;
+    if (!activeEnrollment) return;
+    const currentCart = cartOverride ?? cart;
+
     setActiveOrder(sequenceOrder);
+    setBookingWindowOffsetDays(offsetDays);
     setLoadingSlots(true);
     setMessage("");
     try {
-      const prevSlot = cart[sequenceOrder - 1];
-      const windowStart = prevSlot
-        ? new Date(
-            new Date(prevSlot.endUtc).getTime() +
-              enrollment.template.minHoursBetweenSessions * 3_600_000
-          )
-        : new Date(Math.max(Date.now() + 2 * 3_600_000, new Date(enrollment.startDate).getTime()));
+      const prevSlot = currentCart[sequenceOrder - 1];
+      const baseStartMs = prevSlot
+        ? new Date(prevSlot.endUtc).getTime() +
+          activeEnrollment.template.minHoursBetweenSessions * 3_600_000
+        : Math.max(
+            Date.now() + 2 * 3_600_000,
+            new Date(activeEnrollment.startDate).getTime()
+          );
 
-      const windowEnd = new Date(
-        Math.min(windowStart.getTime() + 14 * 86_400_000, new Date(enrollment.endDate).getTime())
-      );
+      const windowStart = new Date(baseStartMs + offsetDays * 86_400_000);
+      const endDateMs = new Date(activeEnrollment.endDate).getTime();
+      const windowEnd = new Date(Math.min(windowStart.getTime() + 14 * 86_400_000, endDateMs));
+
+      if (windowStart.getTime() >= windowEnd.getTime()) {
+        setSlots([]);
+        return;
+      }
+
+      const existingSessionStartsUtc = Object.entries(currentCart)
+        .filter(([ord]) => Number(ord) < sequenceOrder)
+        .map(([, slot]) => slot.startUtc);
 
       const res = await fetch("/api/booking/availability", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          enrollmentId: enrollment.id,
+          enrollmentId: activeEnrollment.id,
           sequenceOrder,
           windowStartUtc: windowStart.toISOString(),
           windowEndUtc: windowEnd.toISOString(),
+          existingSessionStartsUtc,
         }),
       });
       const data = await res.json();
@@ -148,9 +212,28 @@ export default function StudentBookingPage() {
       return;
     }
 
-    setCart((prev) => ({ ...prev, [order]: slot }));
+    // Giữ lại các buổi trước đó (< order), cập nhật buổi hiện tại và reset các buổi sau (> order) để luôn đúng thứ tự & định mức tuần
+    const nextCart: Record<number, SlotOption> = {};
+    for (const [k, v] of Object.entries(cart)) {
+      if (Number(k) < order) nextCart[Number(k)] = v;
+    }
+    nextCart[order] = slot;
+
+    setCart(nextCart);
     setCartExpiresAt(lockData.expiresAtIso);
-    setMessage(`Đã giữ chỗ tạm thời Buổi ${order} trong 15 phút (Redis TTL).`);
+
+    const nextOrder = order + 1;
+    const hasNextSession = enrollment.bookedSessions.some((s) => s.sequenceOrder === nextOrder);
+    if (hasNextSession) {
+      setMessage(
+        `Đã giữ chỗ Buổi ${order} (${formatSessionRange(slot.startUtc, slot.endUtc, browserTz)}). Đang tự động quét khung giờ hợp lệ cho Buổi ${nextOrder}...`
+      );
+      await scanSlots(nextOrder, nextCart, 0);
+    } else {
+      setMessage(
+        `Đã chọn đủ ${enrollment.bookedSessions.length}/${enrollment.bookedSessions.length} buổi! Hãy bấm "Xác nhận toàn bộ lịch" để hoàn tất.`
+      );
+    }
   }
 
   async function confirmFullBatch() {
@@ -232,6 +315,10 @@ export default function StudentBookingPage() {
         return;
       }
 
+      const existingSessionStartsUtc = enrollment.bookedSessions
+        .filter((s) => s.sequenceOrder < target.sequenceOrder && s.startTimeUtc)
+        .map((s) => s.startTimeUtc!);
+
       const res = await fetch("/api/booking/availability", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -241,6 +328,7 @@ export default function StudentBookingPage() {
           windowStartUtc: windowStart.toISOString(),
           windowEndUtc: windowEnd.toISOString(),
           excludeBookedSessionIds: excludeIds,
+          existingSessionStartsUtc,
         }),
       });
       const data = await res.json();
@@ -269,6 +357,16 @@ export default function StudentBookingPage() {
         return;
       }
 
+      const existingSessionStartsUtc = [
+        ...enrollment.bookedSessions
+          .filter((s) => s.sequenceOrder < rescheduleTarget.sequenceOrder && s.startTimeUtc)
+          .map((s) => s.startTimeUtc!),
+        ...(reschedulePickedSlot ? [reschedulePickedSlot.startUtc] : []),
+        ...Object.entries(dominoPickedSlots)
+          .filter(([ord]) => Number(ord) < subOrder)
+          .map(([, sl]) => sl.startUtc),
+      ];
+
       const res = await fetch("/api/booking/availability", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -278,6 +376,7 @@ export default function StudentBookingPage() {
           windowStartUtc: windowStart.toISOString(),
           windowEndUtc: windowEnd.toISOString(),
           excludeBookedSessionIds: excludeIds,
+          existingSessionStartsUtc,
         }),
       });
       const data = await res.json();
@@ -466,12 +565,12 @@ export default function StudentBookingPage() {
                     <div className="text-xs text-slate-600 mt-0.5">{s.title}</div>
                     {s.startTimeUtc ? (
                       <div className="mt-1.5 flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                        {new Date(s.startTimeUtc).toLocaleString("vi-VN", { timeZone: browserTz })}
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                        <span>{formatSessionRange(s.startTimeUtc, s.endTimeUtc, browserTz)}</span>
                       </div>
                     ) : picked ? (
                       <div className="mt-1.5 text-[11px] font-semibold text-indigo-700">
-                        Đã chọn: {new Date(picked.startUtc).toLocaleString("vi-VN", { timeZone: browserTz })}
+                        Đã chọn: {formatSessionRange(picked.startUtc, picked.endUtc, browserTz)}
                       </div>
                     ) : (
                       <div className="mt-1.5 text-[11px] text-amber-600">Chưa chọn khung giờ</div>
@@ -519,11 +618,7 @@ export default function StudentBookingPage() {
                         <div>
                           <div className="text-sm font-semibold text-slate-900">{s.title}</div>
                           <div className="text-xs text-slate-600">
-                            {s.startTimeUtc
-                              ? new Date(s.startTimeUtc).toLocaleString("vi-VN", {
-                                  timeZone: browserTz,
-                                })
-                              : "—"}
+                            {formatSessionRange(s.startTimeUtc, s.endTimeUtc, browserTz)}
                           </div>
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
@@ -678,20 +773,7 @@ export default function StudentBookingPage() {
                                 }`}
                               >
                                 <div className="text-xs font-bold text-slate-900">
-                                  {new Date(slot.startUtc).toLocaleString("vi-VN", {
-                                    timeZone: browserTz,
-                                    weekday: "short",
-                                    day: "2-digit",
-                                    month: "2-digit",
-                                    hour: "2-digit",
-                                    minute: "2-digit",
-                                  })}
-                                  {" → "}
-                                  {new Date(slot.endUtc).toLocaleTimeString("vi-VN", {
-                                    timeZone: browserTz,
-                                    hour: "2-digit",
-                                    minute: "2-digit",
-                                  })}
+                                  {formatSessionRange(slot.startUtc, slot.endUtc, browserTz)}
                                 </div>
                                 <div className="mt-1 text-[11px] text-slate-600">
                                   {slot.assignments?.length
@@ -766,14 +848,7 @@ export default function StudentBookingPage() {
                                         }`}
                                       >
                                         <div>
-                                          {new Date(slot.startUtc).toLocaleString("vi-VN", {
-                                            timeZone: browserTz,
-                                            weekday: "short",
-                                            day: "2-digit",
-                                            month: "2-digit",
-                                            hour: "2-digit",
-                                            minute: "2-digit",
-                                          })}
+                                          {formatSessionRange(slot.startUtc, slot.endUtc, browserTz)}
                                         </div>
                                         <div className="text-[10px] text-slate-500">
                                           {slot.assignments?.length
@@ -810,26 +885,50 @@ export default function StudentBookingPage() {
               </div>
             ) : (
               <div>
-                <div className="flex items-center justify-between mb-4">
-                  <h2 className="font-bold text-slate-900 flex items-center gap-2">
-                    <Calendar className="h-4 w-4 text-indigo-600" />
-                    Khung giờ gợi ý cho Buổi {activeOrder} (xếp hạng Zero-Gap)
-                  </h2>
-                  <button
-                    onClick={() => scanSlots(activeOrder)}
-                    className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                  >
-                    Quét lịch trống
-                  </button>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                  <div>
+                    <h2 className="font-bold text-slate-900 flex items-center gap-2">
+                      <Calendar className="h-4 w-4 text-indigo-600" />
+                      Khung giờ gợi ý cho Buổi {activeOrder} (xếp hạng Zero-Gap)
+                    </h2>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      Quy chuẩn gói: Tối đa <strong>{enrollment.template.maxSessionsPerWeek} buổi/tuần</strong> • Cách nhau tối thiểu{" "}
+                      <strong>{enrollment.template.minHoursBetweenSessions} giờ</strong> • Trong hạn đến {enrollment.endDate.slice(0, 10)}.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {bookingWindowOffsetDays > 0 && (
+                      <button
+                        onClick={() =>
+                          void scanSlots(activeOrder, undefined, Math.max(0, bookingWindowOffsetDays - 14))
+                        }
+                        className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        ← 14 ngày trước
+                      </button>
+                    )}
+                    <button
+                      onClick={() => void scanSlots(activeOrder, undefined, bookingWindowOffsetDays + 14)}
+                      className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      14 ngày tiếp →
+                    </button>
+                    <button
+                      onClick={() => void scanSlots(activeOrder, undefined, bookingWindowOffsetDays)}
+                      className="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                    >
+                      Quét lịch trống
+                    </button>
+                  </div>
                 </div>
 
                 {loadingSlots ? (
                   <p className="py-8 text-sm text-slate-500">
-                    Đang chạy thuật toán 5h/1.5h, Zero-Gap &amp; One Zoom Bin-Packing...
+                    Đang chạy thuật toán 5h/1.5h, Zero-Gap, định mức buổi/tuần &amp; One Zoom Bin-Packing...
                   </p>
                 ) : slots.length === 0 ? (
                   <p className="py-8 text-sm text-slate-500">
-                    Bấm vào một buổi bên trái hoặc nút &ldquo;Quét lịch trống&rdquo; để xem các khung giờ khả dụng.
+                    Không còn khung giờ trống trong cửa sổ này. Bấm &ldquo;14 ngày tiếp →&rdquo; hoặc chọn buổi bên phải để quét lại.
                   </p>
                 ) : (
                   <div className="grid gap-2.5 sm:grid-cols-2">
@@ -840,7 +939,7 @@ export default function StudentBookingPage() {
                         className="rounded-xl border border-slate-200 p-3 text-left hover:border-indigo-400 hover:bg-indigo-50/40 transition"
                       >
                         <div className="text-sm font-bold text-slate-900">
-                          {new Date(slot.startUtc).toLocaleString("vi-VN", { timeZone: browserTz })}
+                          {formatSessionRange(slot.startUtc, slot.endUtc, browserTz)}
                         </div>
                         <div className="mt-1 text-xs text-slate-600">
                           {slot.zoomLabel ?? "One Zoom"}
@@ -899,7 +998,7 @@ export default function StudentBookingPage() {
                     </div>
                     <div className={picked ? "text-indigo-700 font-semibold" : "text-amber-600"}>
                       {picked
-                        ? new Date(picked.startUtc).toLocaleString("vi-VN", { timeZone: browserTz })
+                        ? formatSessionRange(picked.startUtc, picked.endUtc, browserTz)
                         : "Chạm để chọn khung giờ"}
                     </div>
                   </button>

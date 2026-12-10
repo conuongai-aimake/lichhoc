@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Changed
+- **Siết quy tắc định mức buổi/tuần ngay lúc quét lịch & Tự động chuyển buổi + Hiển thị đủ giờ bắt đầu–kết thúc**: `/api/booking/availability` áp dụng `max_sessions_per_week` (lọc bỏ tuần đã đầy và tự nhảy sang Thứ 2 tuần kế tiếp theo `existingSessionStartsUtc`); giao diện đặt lịch `/book/[magicToken]` tự động quét Buổi 1 khi mở trang, tự động chuyển & quét Buổi $k+1$ sau khi chọn xong Buổi $k$, và hiển thị đầy đủ khung giờ `HH:mm – HH:mm • Thứ, DD/MM/YYYY (X phút)` trên mọi thẻ lịch.
 - **Dời lịch (FR-08/FR-09) bắt buộc chọn từ khung giờ khả dụng thực tế**: Thay ô nhập tự do `datetime-local` trên `/book/[magicToken]` bằng trình quét khung giờ thực tế từ `/api/booking/availability` (loại trừ chính buổi đang dời qua `excludeBookedSessionIds`), áp dụng cho cả buổi đơn lẻ lẫn chuỗi Domino phía sau; API `/api/reschedule` kiểm tra chống trùng Giảng viên & phòng One Zoom (±10p), gán lại `session_task_assignments` + `zoom_id` mới và tự động đồng bộ lên **Freedom – Lịch chung**.
 - **Chuyển cơ sở dữ liệu về thẳng Cloudflare D1** (`@prisma/adapter-d1` + binding `env.DB`, SQLite local cho dev, migration SQL tại `migrations/0001_init_d1.sql`, ghi nhận tại `docs/adr/0002-cloudflare-d1-database.md`).
 - **Bỏ cơ chế auto-complete sau 24 giờ**: Mọi phiên quá giờ kết thúc chuyển sang `PENDING_CONFIRMATION` (Chờ xác nhận) bắt buộc Giảng viên (hoặc Admin xác nhận thay) bấm `[Xác nhận Hoàn thành]`.

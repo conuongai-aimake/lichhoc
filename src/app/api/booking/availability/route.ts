@@ -3,10 +3,12 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import {
   scanOneOnOneAvailability,
+  getCalendarWeekKeyGmt7,
   type StaffCandidateInput,
   type ZoomRoomInput,
   type TimeRange,
 } from "@/engine";
+import { apiErrorResponse } from "@/lib/api-error";
 
 const availabilitySchema = z.object({
   enrollmentId: z.string().min(1),
@@ -14,7 +16,28 @@ const availabilitySchema = z.object({
   windowStartUtc: z.string().datetime(),
   windowEndUtc: z.string().datetime(),
   excludeBookedSessionIds: z.array(z.string()).optional().default([]),
+  existingSessionStartsUtc: z.array(z.string().datetime()).optional().default([]),
 });
+
+/**
+ * Tìm mốc 00:00 Thứ 2 (GMT+7) của tuần dương lịch kế tiếp để nhảy qua tuần đã chạm trần maxSessionsPerWeek.
+ */
+function nextMondayStartUtcGmt7(dateUtc: Date): Date {
+  const gmt7OffsetMs = 7 * 60 * 60 * 1000;
+  const local = new Date(dateUtc.getTime() + gmt7OffsetMs);
+  const day = local.getUTCDay(); // 0 = CN, 1 = T2 ... 6 = T7
+  const daysUntilNextMonday = day === 0 ? 1 : 8 - day;
+  const nextMonLocalMs = Date.UTC(
+    local.getUTCFullYear(),
+    local.getUTCMonth(),
+    local.getUTCDate() + daysUntilNextMonday,
+    0,
+    0,
+    0,
+    0
+  );
+  return new Date(nextMonLocalMs - gmt7OffsetMs);
+}
 
 /**
  * SRS FR-07: Quét ma trận khả dụng cho từng buổi (ONE_ON_ONE hoặc GROUP_RECURRING).
@@ -30,8 +53,14 @@ export async function POST(req: Request) {
       );
     }
 
-    const { enrollmentId, sequenceOrder, windowStartUtc, windowEndUtc, excludeBookedSessionIds } =
-      parsed.data;
+    const {
+      enrollmentId,
+      sequenceOrder,
+      windowStartUtc,
+      windowEndUtc,
+      excludeBookedSessionIds,
+      existingSessionStartsUtc,
+    } = parsed.data;
     const enrollment = await prisma.enrollment.findUnique({
       where: { id: enrollmentId },
       include: {
@@ -52,8 +81,37 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Không tìm thấy cấu hình buổi học" }, { status: 404 });
     }
 
-    const winStart = new Date(windowStartUtc);
-    const winEnd = new Date(windowEndUtc);
+    // Tính số buổi đã đặt trong từng tuần dương lịch (GMT+7) để chặn vượt max_sessions_per_week ngay lúc quét lịch
+    const weekCounts = new Map<string, number>();
+    for (const iso of existingSessionStartsUtc) {
+      const wk = getCalendarWeekKeyGmt7(new Date(iso));
+      weekCounts.set(wk, (weekCounts.get(wk) ?? 0) + 1);
+    }
+    const maxPerWeek = enrollment.template.maxSessionsPerWeek;
+    const isWeekAvailable = (dateUtc: Date) =>
+      (weekCounts.get(getCalendarWeekKeyGmt7(dateUtc)) ?? 0) < maxPerWeek;
+
+    let winStart = new Date(windowStartUtc);
+    let winEnd = new Date(windowEndUtc);
+    const enrollmentEndMs = enrollment.endDate.getTime();
+    const requestedSpanMs = Math.max(winEnd.getTime() - winStart.getTime(), 14 * 86_400_000);
+
+    // Nếu mốc bắt đầu quét nằm trong tuần đã đủ maxSessionsPerWeek, tự nhảy sang 00:00 Thứ 2 tuần kế tiếp
+    let guard = 0;
+    while (!isWeekAvailable(winStart) && winStart.getTime() < enrollmentEndMs && guard < 12) {
+      winStart = nextMondayStartUtcGmt7(winStart);
+      winEnd = new Date(Math.min(winStart.getTime() + requestedSpanMs, enrollmentEndMs));
+      guard++;
+    }
+
+    if (winStart.getTime() >= winEnd.getTime() || winStart.getTime() >= enrollmentEndMs) {
+      return NextResponse.json({
+        mode: tplSession.sessionMode,
+        slots: [],
+        effectiveWindowStartUtc: winStart.toISOString(),
+        effectiveWindowEndUtc: winEnd.toISOString(),
+      });
+    }
 
     // Branch A: GROUP_RECURRING -> list open master_events with capacity < max_capacity
     // kèm theo danh sách đầu việc mặc định (taskIds) & giảng viên phụ trách (trainerIds) của ca sẵn có
@@ -84,7 +142,11 @@ export async function POST(req: Request) {
       const availableGroupSlots = groupEvents
         .filter((evt) => {
           const allowed = Array.isArray(evt.allowedTiers) ? (evt.allowedTiers as string[]) : [];
-          return allowed.includes(enrollment.template.tier) && evt._count.bookedSessions < evt.maxCapacity;
+          return (
+            allowed.includes(enrollment.template.tier) &&
+            evt._count.bookedSessions < evt.maxCapacity &&
+            isWeekAvailable(evt.startTimeUtc)
+          );
         })
         .map((evt) => {
           const eventTaskIds =
@@ -281,7 +343,7 @@ export async function POST(req: Request) {
       ...activeEvents.map((e) => ({ startUtc: e.startTimeUtc, endUtc: e.endTimeUtc })),
     ];
 
-    const slots = scanOneOnOneAvailability({
+    const rawSlots = scanOneOnOneAvailability({
       windowStartUtc: winStart,
       windowEndUtc: winEnd,
       tasks: sessionTasks,
@@ -294,8 +356,13 @@ export async function POST(req: Request) {
       requiredZoomCapacity: 100,
     });
 
+    // Lọc bỏ mọi khung giờ rơi vào tuần dương lịch đã đạt trần max_sessions_per_week
+    const slots = rawSlots.filter((s) => isWeekAvailable(s.startUtc));
+
     return NextResponse.json({
       mode: "ONE_ON_ONE",
+      effectiveWindowStartUtc: winStart.toISOString(),
+      effectiveWindowEndUtc: winEnd.toISOString(),
       slots: slots.map((s) => ({
         ...s,
         startUtc: s.startUtc.toISOString(),
@@ -308,9 +375,6 @@ export async function POST(req: Request) {
       })),
     });
   } catch (error) {
-    return NextResponse.json(
-      { error: "Lỗi khi quét ma trận lịch trống", detail: String(error) },
-      { status: 500 }
-    );
+    return apiErrorResponse("AVAILABILITY_SCAN_FAILED", "Lỗi khi quét ma trận lịch trống.", 500, error);
   }
 }
