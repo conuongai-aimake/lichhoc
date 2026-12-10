@@ -10,6 +10,10 @@
 - **Chuyển cơ sở dữ liệu về thẳng Cloudflare D1** (`@prisma/adapter-d1` + binding `env.DB`, SQLite local cho dev, migration SQL tại `migrations/0001_init_d1.sql`, ghi nhận tại `docs/adr/0002-cloudflare-d1-database.md`).
 - **Bỏ cơ chế auto-complete sau 24 giờ**: Mọi phiên quá giờ kết thúc chuyển sang `PENDING_CONFIRMATION` (Chờ xác nhận) bắt buộc Giảng viên (hoặc Admin xác nhận thay) bấm `[Xác nhận Hoàn thành]`.
 ### Added
+- **Màn hình Quản lý Danh mục Đầu việc (`task_categories`, migration `0007_task_categories.sql`)**:
+  - Thêm bảng `task_categories` cùng API CRUD `/api/task-categories` và `/api/task-categories/[id]` (đổi tên danh mục tự động đồng bộ toàn bộ đầu việc liên quan; xóa danh mục chuyển đầu việc về `"Chung"`).
+  - Bổ sung màn hình **Quản lý Danh mục** ([AdminTaskCategoriesPanel.tsx](file:///f:/V%E1%BA%ACN%20H%C3%80NH%20AGENT%20OS/src/components/AdminTaskCategoriesPanel.tsx)) ngay trong tab **Kho đầu việc** (`/admin`).
+  - Form **Thêm** & **Sửa đầu việc** cho phép chọn trong các danh mục đã lưu hoặc nhập danh mục mới (tự động lưu vào `task_categories`).
 - **Thiết lập Khung giờ Làm việc & Không làm việc / Giờ nghỉ bắt buộc mặc định của Giảng viên (FR-02)**:
   - Tạo API `PUT /api/staff/working-hours` (cho phép Giảng viên tự cấu hình hoặc Admin/Operator cấu hình hộ, ghi `AuditLog`) và component [StaffWorkingHoursEditor.tsx](file:///f:/V%E1%BA%ACN%20H%C3%80NH%20AGENT%20OS/src/components/StaffWorkingHoursEditor.tsx) gắn ở cả `/trainer` (tab **Giờ làm & Nghỉ mặc định**) lẫn `/admin` (form **Sửa nhân sự**).
 - **Chuyển tuần / chuyển tháng & Sửa lọc Giảng viên trên Lịch dạng lưới (`/reports`)**:

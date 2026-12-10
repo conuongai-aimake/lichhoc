@@ -129,6 +129,16 @@ model User {
   @@map("users")
 }
 
+model TaskCategory {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String   @default("")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("task_categories")
+}
+
 model TaskLibrary {
   id                String   @id @default(cuid())
   name              String

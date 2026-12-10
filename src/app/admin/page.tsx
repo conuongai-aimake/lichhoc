@@ -5,6 +5,10 @@ import { Plus, Video, Layers, Briefcase, Settings2, CalendarDays, Trash2, Users,
 import { AdminUserDirectory } from "@/components/AdminUserDirectory";
 import { AdminRemindersPanel } from "@/components/AdminRemindersPanel";
 import { SearchableCheckList } from "@/components/SearchableCheckList";
+import {
+  AdminTaskCategoriesPanel,
+  type TaskCategoryItem,
+} from "@/components/AdminTaskCategoriesPanel";
 
 const DEFAULT_TASK_CATEGORIES = [
   "Onboarding",
@@ -69,7 +73,9 @@ interface MasterEventItem {
 
 export default function AdminPage() {
   const [tab, setTab] = useState<"users" | "tasks" | "zoom" | "templates" | "events" | "reminders">("users");
+  const [tasksSubTab, setTasksSubTab] = useState<"list" | "categories">("list");
   const [tasks, setTasks] = useState<TaskItem[]>([]);
+  const [savedCategories, setSavedCategories] = useState<TaskCategoryItem[]>([]);
   const [rooms, setRooms] = useState<ZoomRoom[]>([]);
   const [maxConcurrentZoom, setMaxConcurrentZoom] = useState<number>(5);
   const [templates, setTemplates] = useState<ProgramTemplate[]>([]);
@@ -77,9 +83,10 @@ export default function AdminPage() {
   const [staffOptions, setStaffOptions] = useState<Array<{ id: string; fullName: string }>>([]);
   const [message, setMessage] = useState<string>("");
 
-  // Task form
+  // Task form (chọn danh mục đã lưu HOẶC nhập danh mục mới)
   const [taskName, setTaskName] = useState("");
   const [taskCategory, setTaskCategory] = useState("Coaching 1:1");
+  const [taskNewCategory, setTaskNewCategory] = useState("");
   const [taskDescription, setTaskDescription] = useState("");
   const [taskDuration, setTaskDuration] = useState(60);
   const [taskBuffer, setTaskBuffer] = useState(15);
@@ -141,6 +148,7 @@ export default function AdminPage() {
   const [editTaskForm, setEditTaskForm] = useState({
     name: "",
     category: "Chung",
+    newCategory: "",
     description: "",
     durationMinutes: 60,
     bufferMinutes: 10,
@@ -153,10 +161,17 @@ export default function AdminPage() {
   const [editEvtForm, setEditEvtForm] = useState({ title: "", maxCapacity: 30 });
 
   async function handleSaveTaskEdit(id: string) {
+    const resolvedCategory = editTaskForm.newCategory.trim() || editTaskForm.category || "Chung";
     const res = await fetch(`/api/tasks/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(editTaskForm),
+      body: JSON.stringify({
+        name: editTaskForm.name,
+        category: resolvedCategory,
+        description: editTaskForm.description,
+        durationMinutes: editTaskForm.durationMinutes,
+        bufferMinutes: editTaskForm.bufferMinutes,
+      }),
     });
     if (res.ok) {
       setEditingTaskId(null);
@@ -266,13 +281,15 @@ export default function AdminPage() {
 
   async function loadAll() {
     try {
-      const [tRes, zRes, tplRes, evtRes, staffRes] = await Promise.all([
-        fetch("/api/tasks").then((r) => r.json()),
-        fetch("/api/zoom-pool").then((r) => r.json()),
-        fetch("/api/templates").then((r) => r.json()),
-        fetch("/api/master-events").then((r) => r.json()),
-        fetch("/api/staff").then((r) => r.json()),
+      const [tRes, catRes, zRes, tplRes, evtRes, staffRes] = await Promise.all([
+        fetch("/api/tasks?limit=200").then((r) => r.json()),
+        fetch("/api/task-categories?limit=200").then((r) => r.json()),
+        fetch("/api/zoom-pool?limit=200").then((r) => r.json()),
+        fetch("/api/templates?limit=200").then((r) => r.json()),
+        fetch("/api/master-events?limit=200").then((r) => r.json()),
+        fetch("/api/staff?limit=200").then((r) => r.json()),
       ]);
+      if (catRes.categories) setSavedCategories(catRes.categories);
       if (tRes.tasks) {
         setTasks(tRes.tasks);
         if (tRes.tasks[0]) {
@@ -298,12 +315,13 @@ export default function AdminPage() {
   async function handleCreateTask(e: React.FormEvent) {
     e.preventDefault();
     setMessage("");
+    const resolvedCategory = taskNewCategory.trim() || taskCategory || "Chung";
     const res = await fetch("/api/tasks", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         name: taskName,
-        category: taskCategory.trim() || "Chung",
+        category: resolvedCategory,
         description: taskDescription.trim(),
         durationMinutes: Number(taskDuration),
         bufferMinutes: Number(taskBuffer),
@@ -311,8 +329,10 @@ export default function AdminPage() {
     });
     if (res.ok) {
       setTaskName("");
+      setTaskNewCategory("");
       setTaskDescription("");
-      setMessage("Đã thêm đầu việc mới vào Kho việc (FR-01).");
+      setTaskCategory(resolvedCategory);
+      setMessage(`Đã thêm đầu việc mới vào danh mục "${resolvedCategory}" (FR-01).`);
       loadAll();
     } else {
       const err = await res.json();
@@ -493,10 +513,41 @@ export default function AdminPage() {
       {tab === "reminders" && <AdminRemindersPanel />}
 
       {tab === "tasks" && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex rounded-xl border border-slate-200 bg-white p-1">
+              <button
+                type="button"
+                onClick={() => setTasksSubTab("list")}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  tasksSubTab === "list"
+                    ? "bg-indigo-600 text-white"
+                    : "text-slate-600 hover:bg-slate-100"
+                }`}
+              >
+                Danh sách Đầu việc ({tasks.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setTasksSubTab("categories")}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  tasksSubTab === "categories"
+                    ? "bg-indigo-600 text-white"
+                    : "text-slate-600 hover:bg-slate-100"
+                }`}
+              >
+                Quản lý Danh mục ({savedCategories.length})
+              </button>
+            </div>
+          </div>
+
+          {tasksSubTab === "categories" ? (
+            <AdminTaskCategoriesPanel onChanged={() => void loadAll()} />
+          ) : (
         <div className="grid gap-6 lg:grid-cols-3">
           <form
             onSubmit={handleCreateTask}
-            className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4"
+            className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4 self-start"
           >
             <h2 className="font-bold text-slate-900 flex items-center gap-2">
               <Plus className="h-4 w-4 text-indigo-600" />
@@ -512,22 +563,42 @@ export default function AdminPage() {
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700">Phân loại danh mục</label>
-              <input
-                list="task-category-suggestions"
-                value={taskCategory}
-                onChange={(e) => setTaskCategory(e.target.value)}
-                placeholder="Chọn hoặc nhập danh mục mới..."
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-              <datalist id="task-category-suggestions">
-                {Array.from(new Set([...DEFAULT_TASK_CATEGORIES, ...tasks.map((t) => t.category || "Chung")])).map(
-                  (c) => (
-                    <option key={c} value={c} />
+            <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Chọn danh mục đã lưu
+                </label>
+                <select
+                  value={taskCategory}
+                  onChange={(e) => setTaskCategory(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                >
+                  {Array.from(
+                    new Set([
+                      ...savedCategories.map((c) => c.name),
+                      ...DEFAULT_TASK_CATEGORIES,
+                      ...tasks.map((t) => t.category || "Chung"),
+                    ])
                   )
-                )}
-              </datalist>
+                    .sort((a, b) => a.localeCompare(b, "vi"))
+                    .map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600">
+                  Hoặc nhập danh mục mới (để trống sẽ dùng danh mục chọn ở trên)
+                </label>
+                <input
+                  value={taskNewCategory}
+                  onChange={(e) => setTaskNewCategory(e.target.value)}
+                  placeholder="Nhập tên danh mục mới (tự động lưu)..."
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                />
+              </div>
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-700">Mô tả ngắn</label>
@@ -670,6 +741,7 @@ export default function AdminPage() {
                             setEditTaskForm({
                               name: t.name,
                               category: t.category || "Chung",
+                              newCategory: "",
                               description: t.description || "",
                               durationMinutes: t.durationMinutes,
                               bufferMinutes: t.bufferMinutes,
@@ -695,12 +767,37 @@ export default function AdminPage() {
                           placeholder="Tên đầu việc"
                           className="sm:col-span-2 rounded border border-slate-300 bg-white px-2 py-1.5"
                         />
-                        <input
-                          list="task-category-suggestions"
+                        <select
                           value={editTaskForm.category}
                           onChange={(e) => setEditTaskForm((p) => ({ ...p, category: e.target.value }))}
-                          placeholder="Danh mục"
                           className="rounded border border-slate-300 bg-white px-2 py-1.5"
+                          title="Chọn danh mục đã lưu"
+                        >
+                          {Array.from(
+                            new Set([
+                              ...savedCategories.map((c) => c.name),
+                              ...DEFAULT_TASK_CATEGORIES,
+                              ...tasks.map((x) => x.category || "Chung"),
+                            ])
+                          )
+                            .sort((a, b) => a.localeCompare(b, "vi"))
+                            .map((c) => (
+                              <option key={c} value={c}>
+                                {c}
+                              </option>
+                            ))}
+                        </select>
+                        <input
+                          value={editTaskForm.newCategory}
+                          onChange={(e) => setEditTaskForm((p) => ({ ...p, newCategory: e.target.value }))}
+                          placeholder="Hoặc nhập danh mục mới..."
+                          className="rounded border border-slate-300 bg-white px-2 py-1.5"
+                        />
+                        <input
+                          value={editTaskForm.description}
+                          onChange={(e) => setEditTaskForm((p) => ({ ...p, description: e.target.value }))}
+                          placeholder="Mô tả ngắn"
+                          className="sm:col-span-2 rounded border border-slate-300 bg-white px-2 py-1.5"
                         />
                         <div className="flex gap-1.5">
                           <input
@@ -722,13 +819,7 @@ export default function AdminPage() {
                             className="w-1/2 rounded border border-slate-300 bg-white px-2 py-1.5"
                           />
                         </div>
-                        <input
-                          value={editTaskForm.description}
-                          onChange={(e) => setEditTaskForm((p) => ({ ...p, description: e.target.value }))}
-                          placeholder="Mô tả ngắn"
-                          className="sm:col-span-2 rounded border border-slate-300 bg-white px-2 py-1.5"
-                        />
-                        <div className="sm:col-span-2 flex items-center gap-2">
+                        <div className="flex items-center gap-2">
                           <button
                             onClick={() => handleSaveTaskEdit(t.id)}
                             className="rounded-lg bg-indigo-600 px-3.5 py-1.5 font-semibold text-white"
@@ -775,6 +866,8 @@ export default function AdminPage() {
           </div>
             );
           })()}
+        </div>
+          )}
         </div>
       )}
 

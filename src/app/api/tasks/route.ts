@@ -56,8 +56,15 @@ export async function POST(req: Request) {
       );
     }
 
+    const catName = parsed.data.category || "Chung";
+    await prisma.taskCategory.upsert({
+      where: { name: catName },
+      update: {},
+      create: { name: catName, description: "" },
+    });
+
     const task = await prisma.taskLibrary.create({
-      data: parsed.data,
+      data: { ...parsed.data, category: catName },
     });
     return NextResponse.json({ task }, { status: 201 });
   } catch (error) {

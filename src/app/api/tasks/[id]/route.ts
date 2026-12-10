@@ -22,6 +22,13 @@ export async function PATCH(
     if (!parsed.success) {
       return NextResponse.json({ error: "Dữ liệu cập nhật đầu việc không hợp lệ" }, { status: 400 });
     }
+    if (parsed.data.category) {
+      await prisma.taskCategory.upsert({
+        where: { name: parsed.data.category },
+        update: {},
+        create: { name: parsed.data.category, description: "" },
+      });
+    }
     const task = await prisma.taskLibrary.update({ where: { id }, data: parsed.data });
     return NextResponse.json({ task });
   } catch (error) {
