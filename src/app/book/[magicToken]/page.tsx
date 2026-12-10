@@ -73,10 +73,15 @@ export default function StudentBookingPage() {
   const [loadingSlots, setLoadingSlots] = useState(false);
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
 
-  // Interactive Reschedule / Domino state (FR-08, FR-09, FR-10)
+  // Interactive Reschedule / Domino state (FR-08, FR-09, FR-10) — luôn chọn từ khung giờ khả dụng thực tế
   const [rescheduleTarget, setRescheduleTarget] = useState<BookedSessionItem | null>(null);
-  const [proposedStartLocal, setProposedStartLocal] = useState("");
-  const [dominoSlots, setDominoSlots] = useState<Record<number, string>>({});
+  const [reschedulePickedSlot, setReschedulePickedSlot] = useState<SlotOption | null>(null);
+  const [rescheduleSlots, setRescheduleSlots] = useState<SlotOption[]>([]);
+  const [loadingRescheduleSlots, setLoadingRescheduleSlots] = useState(false);
+  const [rescheduleWindowOffsetDays, setRescheduleWindowOffsetDays] = useState(0);
+  const [dominoPickedSlots, setDominoPickedSlots] = useState<Record<number, SlotOption>>({});
+  const [dominoAvailableSlots, setDominoAvailableSlots] = useState<Record<number, SlotOption[]>>({});
+  const [loadingDominoOrder, setLoadingDominoOrder] = useState<number | null>(null);
   const [submittingReschedule, setSubmittingReschedule] = useState(false);
 
   async function refreshEnrollment() {
@@ -181,50 +186,158 @@ export default function StudentBookingPage() {
     }
   }
 
-  // Check whether moving rescheduleTarget to proposedStartLocal triggers Domino (FR-09)
+  // Check whether moving rescheduleTarget to reschedulePickedSlot triggers Domino (FR-09)
   const subsequentSessions =
     enrollment && rescheduleTarget
       ? enrollment.bookedSessions.filter((s) => s.sequenceOrder > rescheduleTarget.sequenceOrder)
       : [];
 
-  const originalDurationMs =
-    rescheduleTarget?.startTimeUtc && rescheduleTarget?.endTimeUtc
-      ? new Date(rescheduleTarget.endTimeUtc).getTime() -
-        new Date(rescheduleTarget.startTimeUtc).getTime()
-      : 60 * 60_000;
-
   const nextSession = subsequentSessions[0];
   const minGapMs = (enrollment?.template.minHoursBetweenSessions ?? 24) * 3_600_000;
   const triggersDomino = Boolean(
-    proposedStartLocal &&
+    reschedulePickedSlot &&
       nextSession?.startTimeUtc &&
-      new Date(proposedStartLocal).getTime() + originalDurationMs + minGapMs >
+      new Date(reschedulePickedSlot.endUtc).getTime() + minGapMs >
         new Date(nextSession.startTimeUtc).getTime()
   );
 
+  const canSubmitReschedule = Boolean(
+    reschedulePickedSlot &&
+      (!triggersDomino || subsequentSessions.every((s) => Boolean(dominoPickedSlots[s.sequenceOrder])))
+  );
+
+  async function scanRescheduleSlots(target: BookedSessionItem, offsetDays = 0) {
+    if (!enrollment) return;
+    setLoadingRescheduleSlots(true);
+    setRescheduleWindowOffsetDays(offsetDays);
+    try {
+      const prevSession = enrollment.bookedSessions.find(
+        (s) => s.sequenceOrder === target.sequenceOrder - 1
+      );
+      const excludeIds = enrollment.bookedSessions
+        .filter((s) => s.sequenceOrder >= target.sequenceOrder)
+        .map((s) => s.id);
+
+      const minStartMs = Math.max(
+        Date.now() + 2 * 3_600_000,
+        new Date(enrollment.startDate).getTime(),
+        prevSession?.endTimeUtc ? new Date(prevSession.endTimeUtc).getTime() + minGapMs : 0
+      );
+      const windowStart = new Date(minStartMs + offsetDays * 86_400_000);
+      const endDateMs = new Date(enrollment.endDate).getTime();
+      const windowEnd = new Date(Math.min(windowStart.getTime() + 14 * 86_400_000, endDateMs));
+
+      if (windowStart.getTime() >= windowEnd.getTime()) {
+        setRescheduleSlots([]);
+        return;
+      }
+
+      const res = await fetch("/api/booking/availability", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          enrollmentId: enrollment.id,
+          sequenceOrder: target.sequenceOrder,
+          windowStartUtc: windowStart.toISOString(),
+          windowEndUtc: windowEnd.toISOString(),
+          excludeBookedSessionIds: excludeIds,
+        }),
+      });
+      const data = await res.json();
+      setRescheduleSlots(data.slots ?? []);
+    } finally {
+      setLoadingRescheduleSlots(false);
+    }
+  }
+
+  async function scanDominoSlotsForOrder(subOrder: number, prevEndUtc: string) {
+    if (!enrollment || !rescheduleTarget) return;
+    setLoadingDominoOrder(subOrder);
+    try {
+      const excludeIds = enrollment.bookedSessions
+        .filter((s) => s.sequenceOrder >= rescheduleTarget.sequenceOrder)
+        .map((s) => s.id);
+      const windowStart = new Date(
+        Math.max(Date.now() + 2 * 3_600_000, new Date(prevEndUtc).getTime() + minGapMs)
+      );
+      const windowEnd = new Date(
+        Math.min(windowStart.getTime() + 14 * 86_400_000, new Date(enrollment.endDate).getTime())
+      );
+
+      if (windowStart.getTime() >= windowEnd.getTime()) {
+        setDominoAvailableSlots((prev) => ({ ...prev, [subOrder]: [] }));
+        return;
+      }
+
+      const res = await fetch("/api/booking/availability", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          enrollmentId: enrollment.id,
+          sequenceOrder: subOrder,
+          windowStartUtc: windowStart.toISOString(),
+          windowEndUtc: windowEnd.toISOString(),
+          excludeBookedSessionIds: excludeIds,
+        }),
+      });
+      const data = await res.json();
+      setDominoAvailableSlots((prev) => ({ ...prev, [subOrder]: data.slots ?? [] }));
+    } finally {
+      setLoadingDominoOrder(null);
+    }
+  }
+
+  function handleSelectRescheduleSlot(slot: SlotOption) {
+    setReschedulePickedSlot(slot);
+    setDominoPickedSlots({});
+    setDominoAvailableSlots({});
+    if (
+      nextSession?.startTimeUtc &&
+      new Date(slot.endUtc).getTime() + minGapMs > new Date(nextSession.startTimeUtc).getTime()
+    ) {
+      void scanDominoSlotsForOrder(nextSession.sequenceOrder, slot.endUtc);
+    }
+  }
+
+  function handleSelectDominoSlot(subOrder: number, slot: SlotOption) {
+    setDominoPickedSlots((prev) => {
+      const next: Record<number, SlotOption> = {};
+      for (const [k, v] of Object.entries(prev)) {
+        if (Number(k) < subOrder) next[Number(k)] = v;
+      }
+      next[subOrder] = slot;
+      return next;
+    });
+    const nextSub = subsequentSessions.find((s) => s.sequenceOrder === subOrder + 1);
+    if (nextSub) {
+      void scanDominoSlotsForOrder(nextSub.sequenceOrder, slot.endUtc);
+    }
+  }
+
   async function submitReschedule(e: React.FormEvent) {
     e.preventDefault();
-    if (!enrollment || !rescheduleTarget || !proposedStartLocal) return;
+    if (!enrollment || !rescheduleTarget || !reschedulePickedSlot || !canSubmitReschedule) return;
     setSubmittingReschedule(true);
     setMessage("");
 
     try {
-      const propStart = new Date(proposedStartLocal);
-      const propEnd = new Date(propStart.getTime() + originalDurationMs);
-
       const subsequentProposedSlots = triggersDomino
         ? subsequentSessions
-            .filter((s) => dominoSlots[s.sequenceOrder])
+            .filter((s) => dominoPickedSlots[s.sequenceOrder])
             .map((s) => {
-              const sDur =
-                s.startTimeUtc && s.endTimeUtc
-                  ? new Date(s.endTimeUtc).getTime() - new Date(s.startTimeUtc).getTime()
-                  : 60 * 60_000;
-              const st = new Date(dominoSlots[s.sequenceOrder]);
+              const picked = dominoPickedSlots[s.sequenceOrder];
               return {
                 sequenceOrder: s.sequenceOrder,
-                startUtc: st.toISOString(),
-                endUtc: new Date(st.getTime() + sDur).toISOString(),
+                startUtc: picked.startUtc,
+                endUtc: picked.endUtc,
+                zoomId: picked.zoomId ?? null,
+                masterEventId: picked.masterEventId ?? null,
+                assignments: (picked.assignments ?? []).map((a) => ({
+                  taskId: a.taskId,
+                  staffId: a.staffId,
+                  startUtc: a.startUtc,
+                  endUtc: a.endUtc,
+                })),
               };
             })
         : undefined;
@@ -236,8 +349,16 @@ export default function StudentBookingPage() {
           enrollmentId: enrollment.id,
           actorId: enrollment.student.id,
           targetSessionId: rescheduleTarget.id,
-          proposedStartUtc: propStart.toISOString(),
-          proposedEndUtc: propEnd.toISOString(),
+          proposedStartUtc: reschedulePickedSlot.startUtc,
+          proposedEndUtc: reschedulePickedSlot.endUtc,
+          proposedZoomId: reschedulePickedSlot.zoomId ?? null,
+          proposedMasterEventId: reschedulePickedSlot.masterEventId ?? null,
+          proposedAssignments: (reschedulePickedSlot.assignments ?? []).map((a) => ({
+            taskId: a.taskId,
+            staffId: a.staffId,
+            startUtc: a.startUtc,
+            endUtc: a.endUtc,
+          })),
           subsequentProposedSlots,
         }),
       });
@@ -245,12 +366,14 @@ export default function StudentBookingPage() {
       if (res.ok) {
         setMessage(
           data.requiresDominoReschedule
-            ? `Đã hoàn tất Dời lịch dây chuyền (Domino) cho các buổi: ${data.affectedSequenceOrders.join(", ")}!`
-            : `Đã dời Buổi ${rescheduleTarget.sequenceOrder} thành công!`
+            ? `Đã hoàn tất Dời lịch dây chuyền (Domino) cho các buổi: ${data.affectedSequenceOrders.join(", ")} & đã đồng bộ Lịch chung!`
+            : `Đã dời Buổi ${rescheduleTarget.sequenceOrder} thành công & đã đồng bộ Lịch chung!`
         );
         setRescheduleTarget(null);
-        setProposedStartLocal("");
-        setDominoSlots({});
+        setReschedulePickedSlot(null);
+        setRescheduleSlots([]);
+        setDominoPickedSlots({});
+        setDominoAvailableSlots({});
         await refreshEnrollment();
       } else {
         setMessage(data.error ?? "Không thể thực hiện dời lịch");
@@ -443,8 +566,10 @@ export default function StudentBookingPage() {
                             <button
                               onClick={() => {
                                 setRescheduleTarget(s);
-                                setProposedStartLocal("");
-                                setDominoSlots({});
+                                setReschedulePickedSlot(null);
+                                setDominoPickedSlots({});
+                                setDominoAvailableSlots({});
+                                void scanRescheduleSlots(s, 0);
                               }}
                               className="inline-flex items-center gap-1 rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
                             >
@@ -489,51 +614,190 @@ export default function StudentBookingPage() {
                       </div>
                     )}
 
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700">
-                        Chọn thời gian mới cho Buổi {rescheduleTarget.sequenceOrder}
-                      </label>
-                      <input
-                        type="datetime-local"
-                        required
-                        value={proposedStartLocal}
-                        onChange={(e) => setProposedStartLocal(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-                      />
+                    <div className="space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="text-xs font-semibold text-slate-700">
+                          Chọn khung giờ khả dụng mới cho Buổi {rescheduleTarget.sequenceOrder}{" "}
+                          <span className="font-normal text-slate-500">
+                            (đã lọc theo lịch trống Giảng viên, quy tắc 5h/1.5h &amp; phòng One Zoom)
+                          </span>
+                        </label>
+                        <div className="flex items-center gap-1.5 text-xs">
+                          {rescheduleWindowOffsetDays > 0 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void scanRescheduleSlots(
+                                  rescheduleTarget,
+                                  Math.max(0, rescheduleWindowOffsetDays - 14)
+                                )
+                              }
+                              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-50"
+                            >
+                              ← 14 ngày trước
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void scanRescheduleSlots(
+                                rescheduleTarget,
+                                rescheduleWindowOffsetDays + 14
+                              )
+                            }
+                            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-50"
+                          >
+                            14 ngày tiếp →
+                          </button>
+                        </div>
+                      </div>
+
+                      {loadingRescheduleSlots ? (
+                        <div className="rounded-xl border border-slate-200 bg-white p-4 text-xs text-slate-500">
+                          Đang quét khung giờ khả dụng của Giảng viên &amp; phòng One Zoom...
+                        </div>
+                      ) : rescheduleSlots.length === 0 ? (
+                        <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+                          Không còn khung giờ trống trong 14 ngày này. Hãy bấm &ldquo;14 ngày tiếp →&rdquo; để xem các tuần sau (trong hạn gói ≤ {enrollment.endDate.slice(0, 10)}).
+                        </div>
+                      ) : (
+                        <div className="grid gap-2 sm:grid-cols-2 max-h-64 overflow-y-auto pr-1">
+                          {rescheduleSlots.map((slot, idx) => {
+                            const isSelected =
+                              reschedulePickedSlot?.startUtc === slot.startUtc &&
+                              reschedulePickedSlot?.zoomId === slot.zoomId;
+                            return (
+                              <button
+                                key={`${slot.startUtc}-${idx}`}
+                                type="button"
+                                onClick={() => handleSelectRescheduleSlot(slot)}
+                                className={`text-left rounded-xl border p-3 transition ${
+                                  isSelected
+                                    ? "border-indigo-600 bg-indigo-50 ring-2 ring-indigo-200"
+                                    : "border-slate-200 bg-white hover:border-indigo-300"
+                                }`}
+                              >
+                                <div className="text-xs font-bold text-slate-900">
+                                  {new Date(slot.startUtc).toLocaleString("vi-VN", {
+                                    timeZone: browserTz,
+                                    weekday: "short",
+                                    day: "2-digit",
+                                    month: "2-digit",
+                                    hour: "2-digit",
+                                    minute: "2-digit",
+                                  })}
+                                  {" → "}
+                                  {new Date(slot.endUtc).toLocaleTimeString("vi-VN", {
+                                    timeZone: browserTz,
+                                    hour: "2-digit",
+                                    minute: "2-digit",
+                                  })}
+                                </div>
+                                <div className="mt-1 text-[11px] text-slate-600">
+                                  {slot.assignments?.length
+                                    ? `GV: ${Array.from(new Set(slot.assignments.map((a) => a.staffName))).join(", ")}`
+                                    : "Ca Group cố định"}
+                                  {slot.zoomLabel ? ` • ${slot.zoomLabel}` : ""}
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
 
                     {triggersDomino && (
-                      <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 space-y-2.5">
+                      <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 space-y-3">
                         <div className="text-xs font-bold text-rose-800">
                           Kích hoạt Quy tắc Domino (FR-09): Mốc mới vượt/trùng Buổi{" "}
-                          {nextSession?.sequenceOrder}. Vui lòng chọn lại lịch tăng dần cho toàn bộ
+                          {nextSession?.sequenceOrder}. Vui lòng chọn lại khung giờ khả dụng tăng dần cho
                           các buổi phía sau (≤ {enrollment.endDate.slice(0, 10)}):
                         </div>
-                        {subsequentSessions.map((sub) => (
-                          <div key={sub.id}>
-                            <label className="block text-xs font-medium text-rose-900">
-                              Buổi {sub.sequenceOrder}: {sub.title}
-                            </label>
-                            <input
-                              type="datetime-local"
-                              required
-                              value={dominoSlots[sub.sequenceOrder] ?? ""}
-                              onChange={(e) =>
-                                setDominoSlots((prev) => ({
-                                  ...prev,
-                                  [sub.sequenceOrder]: e.target.value,
-                                }))
-                              }
-                              className="mt-1 w-full rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-sm"
-                            />
-                          </div>
-                        ))}
+                        {subsequentSessions.map((sub, sIdx) => {
+                          const prevEndUtc =
+                            sIdx === 0
+                              ? reschedulePickedSlot?.endUtc
+                              : dominoPickedSlots[subsequentSessions[sIdx - 1].sequenceOrder]?.endUtc;
+                          const subSlots = dominoAvailableSlots[sub.sequenceOrder] ?? [];
+                          const pickedSub = dominoPickedSlots[sub.sequenceOrder];
+
+                          return (
+                            <div key={sub.id} className="rounded-xl border border-rose-200 bg-white p-3 space-y-2">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-xs font-semibold text-rose-950">
+                                  Buổi {sub.sequenceOrder}: {sub.title}
+                                </span>
+                                {prevEndUtc && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void scanDominoSlotsForOrder(sub.sequenceOrder, prevEndUtc)}
+                                    className="rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-800 hover:bg-rose-100"
+                                  >
+                                    {loadingDominoOrder === sub.sequenceOrder
+                                      ? "Đang quét..."
+                                      : "Quét lại lịch trống"}
+                                  </button>
+                                )}
+                              </div>
+
+                              {!prevEndUtc ? (
+                                <p className="text-[11px] text-slate-500">
+                                  Vui lòng chọn khung giờ cho Buổi {sub.sequenceOrder - 1} trước.
+                                </p>
+                              ) : loadingDominoOrder === sub.sequenceOrder ? (
+                                <p className="text-[11px] text-slate-500">Đang quét khung giờ khả dụng...</p>
+                              ) : subSlots.length === 0 ? (
+                                <p className="text-[11px] text-amber-700">
+                                  Chưa tìm thấy khung giờ trống cho Buổi {sub.sequenceOrder} sau mốc đã chọn.
+                                </p>
+                              ) : (
+                                <div className="grid gap-1.5 sm:grid-cols-2 max-h-44 overflow-y-auto pr-1">
+                                  {subSlots.map((slot, idx) => {
+                                    const active = pickedSub?.startUtc === slot.startUtc;
+                                    return (
+                                      <button
+                                        key={`${sub.id}-${slot.startUtc}-${idx}`}
+                                        type="button"
+                                        onClick={() => handleSelectDominoSlot(sub.sequenceOrder, slot)}
+                                        className={`text-left rounded-lg border p-2 text-[11px] transition ${
+                                          active
+                                            ? "border-rose-600 bg-rose-50 font-semibold text-rose-950"
+                                            : "border-slate-200 bg-white hover:border-rose-300"
+                                        }`}
+                                      >
+                                        <div>
+                                          {new Date(slot.startUtc).toLocaleString("vi-VN", {
+                                            timeZone: browserTz,
+                                            weekday: "short",
+                                            day: "2-digit",
+                                            month: "2-digit",
+                                            hour: "2-digit",
+                                            minute: "2-digit",
+                                          })}
+                                        </div>
+                                        <div className="text-[10px] text-slate-500">
+                                          {slot.assignments?.length
+                                            ? `GV: ${Array.from(new Set(slot.assignments.map((a) => a.staffName))).join(", ")}`
+                                            : slot.zoomLabel ?? "Ca cố định"}
+                                        </div>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
                       </div>
                     )}
 
                     <button
-                      disabled={submittingReschedule}
-                      className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700"
+                      disabled={submittingReschedule || !canSubmitReschedule}
+                      className={`rounded-lg px-4 py-2 text-xs font-bold text-white transition ${
+                        submittingReschedule || !canSubmitReschedule
+                          ? "bg-slate-300 cursor-not-allowed"
+                          : "bg-indigo-600 hover:bg-indigo-700"
+                      }`}
                     >
                       {submittingReschedule
                         ? "Đang xử lý..."

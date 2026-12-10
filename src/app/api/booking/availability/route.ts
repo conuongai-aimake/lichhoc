@@ -13,6 +13,7 @@ const availabilitySchema = z.object({
   sequenceOrder: z.number().int().min(1),
   windowStartUtc: z.string().datetime(),
   windowEndUtc: z.string().datetime(),
+  excludeBookedSessionIds: z.array(z.string()).optional().default([]),
 });
 
 /**
@@ -29,7 +30,8 @@ export async function POST(req: Request) {
       );
     }
 
-    const { enrollmentId, sequenceOrder, windowStartUtc, windowEndUtc } = parsed.data;
+    const { enrollmentId, sequenceOrder, windowStartUtc, windowEndUtc, excludeBookedSessionIds } =
+      parsed.data;
     const enrollment = await prisma.enrollment.findUnique({
       where: { id: enrollmentId },
       include: {
@@ -134,6 +136,9 @@ export async function POST(req: Request) {
             staffProfile: true,
             sessionTaskAssignments: {
               where: {
+                ...(excludeBookedSessionIds.length > 0
+                  ? { bookedSessionId: { notIn: excludeBookedSessionIds } }
+                  : {}),
                 startTimeUtc: {
                   gte: new Date(winStart.getTime() - 7 * 86_400_000),
                   lte: new Date(winEnd.getTime() + 7 * 86_400_000),
@@ -155,6 +160,9 @@ export async function POST(req: Request) {
           include: {
             bookedSessions: {
               where: {
+                ...(excludeBookedSessionIds.length > 0
+                  ? { id: { notIn: excludeBookedSessionIds } }
+                  : {}),
                 startTimeUtc: { not: null },
                 endTimeUtc: { not: null },
                 attendanceStatus: { not: "RESCHEDULED" },
@@ -168,6 +176,9 @@ export async function POST(req: Request) {
         }),
         prisma.bookedSession.findMany({
           where: {
+            ...(excludeBookedSessionIds.length > 0
+              ? { id: { notIn: excludeBookedSessionIds } }
+              : {}),
             startTimeUtc: { gte: new Date(winStart.getTime() - 3_600_000), lte: winEnd },
             endTimeUtc: { not: null },
             attendanceStatus: { not: "RESCHEDULED" },

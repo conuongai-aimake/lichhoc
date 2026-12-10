@@ -4,6 +4,15 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { evaluateDominoReschedule } from "@/engine";
 import { acquireDistributedLock, releaseDistributedLock } from "@/lib/lock";
+import { apiErrorResponse } from "@/lib/api-error";
+import { cancelSharedCalendarEvent, syncWorkEventToSharedCalendar } from "@/lib/google-calendar";
+
+const assignmentSchema = z.object({
+  taskId: z.string().min(1),
+  staffId: z.string().min(1),
+  startUtc: z.string().datetime(),
+  endUtc: z.string().datetime(),
+});
 
 const rescheduleSchema = z.object({
   enrollmentId: z.string().min(1),
@@ -12,6 +21,8 @@ const rescheduleSchema = z.object({
   proposedStartUtc: z.string().datetime(),
   proposedEndUtc: z.string().datetime(),
   proposedZoomId: z.string().nullable().optional(),
+  proposedMasterEventId: z.string().nullable().optional(),
+  proposedAssignments: z.array(assignmentSchema).optional().default([]),
   subsequentProposedSlots: z
     .array(
       z.object({
@@ -19,6 +30,8 @@ const rescheduleSchema = z.object({
         startUtc: z.string().datetime(),
         endUtc: z.string().datetime(),
         zoomId: z.string().nullable().optional(),
+        masterEventId: z.string().nullable().optional(),
+        assignments: z.array(assignmentSchema).optional().default([]),
       })
     )
     .optional(),
@@ -26,7 +39,8 @@ const rescheduleSchema = z.object({
 });
 
 /**
- * SRS FR-08, FR-09, FR-10: Xử lý dời lịch (chặn <24h, Domino Cách 1, hạn mức 2 lượt miễn phí & thu phí, ghi reschedule_logs).
+ * SRS FR-08, FR-09, FR-10: Xử lý dời lịch (chặn <24h, Domino Cách 1, hạn mức 2 lượt miễn phí & thu phí,
+ * kiểm tra trùng lịch nhân sự/Zoom thực tế, cấp phát lại phân công + phòng Zoom, ghi reschedule_logs & đồng bộ Lịch chung).
  */
 export async function POST(req: Request) {
   try {
@@ -110,33 +124,121 @@ export async function POST(req: Request) {
       );
     }
 
+    const createdSessionIds: string[] = [];
+    const oldCalendarEventIds: string[] = [];
+
     try {
       const affectedSessions = activeSessions.filter((s) =>
         evaluation.affectedSequenceOrders.includes(s.sequenceOrder)
       );
+      const affectedOldIds = affectedSessions.map((s) => s.id);
+      for (const s of affectedSessions) {
+        if (s.trainerCalendarEventId) oldCalendarEventIds.push(s.trainerCalendarEventId);
+      }
+
+      const plannedItems = affectedSessions.map((oldSess) => {
+        const isTarget = oldSess.id === input.targetSessionId;
+        if (isTarget) {
+          return {
+            oldSess,
+            isTarget: true,
+            startUtc: new Date(input.proposedStartUtc),
+            endUtc: new Date(input.proposedEndUtc),
+            zoomId: input.proposedZoomId !== undefined ? input.proposedZoomId : oldSess.zoomId,
+            masterEventId:
+              input.proposedMasterEventId !== undefined
+                ? input.proposedMasterEventId
+                : oldSess.masterEventId,
+            assignments: input.proposedAssignments,
+          };
+        }
+        const found = input.subsequentProposedSlots!.find(
+          (p) => p.sequenceOrder === oldSess.sequenceOrder
+        )!;
+        return {
+          oldSess,
+          isTarget: false,
+          startUtc: new Date(found.startUtc),
+          endUtc: new Date(found.endUtc),
+          zoomId: found.zoomId !== undefined ? found.zoomId : oldSess.zoomId,
+          masterEventId:
+            found.masterEventId !== undefined ? found.masterEventId : oldSess.masterEventId,
+          assignments: found.assignments ?? [],
+        };
+      });
+
+      // Kiểm tra chống đặt trùng thời gian thực cho Giảng viên & Phòng One Zoom (±10 phút)
+      for (const item of plannedItems) {
+        if (item.zoomId && item.oldSess.sessionMode === "ONE_ON_ONE") {
+          const padStart = new Date(item.startUtc.getTime() - 10 * 60_000);
+          const padEnd = new Date(item.endUtc.getTime() + 10 * 60_000);
+          const zoomConflict = await prisma.bookedSession.findFirst({
+            where: {
+              id: { notIn: affectedOldIds },
+              zoomId: item.zoomId,
+              attendanceStatus: { not: "RESCHEDULED" },
+              startTimeUtc: { lt: padEnd },
+              endTimeUtc: { gt: padStart },
+            },
+            select: { id: true, title: true },
+          });
+          if (zoomConflict) {
+            return NextResponse.json(
+              {
+                error: `Phòng Zoom cho Buổi ${item.oldSess.sequenceOrder} vừa được người khác đặt. Vui lòng quét lại khung giờ trống.`,
+              },
+              { status: 409 }
+            );
+          }
+        }
+
+        for (const asgn of item.assignments) {
+          const asgnStart = new Date(asgn.startUtc);
+          const asgnEnd = new Date(asgn.endUtc);
+          const [staffConflict, eventConflict] = await Promise.all([
+            prisma.sessionTaskAssignment.findFirst({
+              where: {
+                bookedSessionId: { notIn: affectedOldIds },
+                bookedSession: { attendanceStatus: { not: "RESCHEDULED" } },
+                staffId: asgn.staffId,
+                startTimeUtc: { lt: asgnEnd },
+                endTimeUtc: { gt: asgnStart },
+              },
+              select: { id: true },
+            }),
+            prisma.staffScheduleEvent.findFirst({
+              where: {
+                staffId: asgn.staffId,
+                status: "ACTIVE",
+                blocksBooking: true,
+                startTimeUtc: { lt: asgnEnd },
+                endTimeUtc: { gt: asgnStart },
+              },
+              select: { id: true, title: true },
+            }),
+          ]);
+
+          if (staffConflict || eventConflict) {
+            return NextResponse.json(
+              {
+                error: `Giảng viên cho Buổi ${item.oldSess.sequenceOrder} vừa có lịch bận mới trong khung giờ này. Vui lòng quét lại khung giờ trống.`,
+              },
+              { status: 409 }
+            );
+          }
+        }
+      }
 
       const batchOps = [];
 
-      for (const oldSess of affectedSessions) {
-        const isTarget = oldSess.id === input.targetSessionId;
-        const nextSlot = isTarget
-          ? {
-              startUtc: new Date(input.proposedStartUtc),
-              endUtc: new Date(input.proposedEndUtc),
-              zoomId: input.proposedZoomId ?? oldSess.zoomId,
-            }
-          : (() => {
-              const found = input.subsequentProposedSlots!.find(
-                (p) => p.sequenceOrder === oldSess.sequenceOrder
-              )!;
-              return {
-                startUtc: new Date(found.startUtc),
-                endUtc: new Date(found.endUtc),
-                zoomId: found.zoomId ?? oldSess.zoomId,
-              };
-            })();
-
+      for (const item of plannedItems) {
+        const { oldSess, isTarget } = item;
         const newSessionId = `rs_${crypto.randomBytes(10).toString("hex")}`;
+        createdSessionIds.push(newSessionId);
+        const plannedDurationMinutes = Math.max(
+          15,
+          Math.round((item.endUtc.getTime() - item.startUtc.getTime()) / 60_000)
+        );
 
         batchOps.push(
           prisma.bookedSession.update({
@@ -150,17 +252,33 @@ export async function POST(req: Request) {
             data: {
               id: newSessionId,
               enrollmentId: enrollment.id,
+              masterEventId: item.masterEventId ?? null,
               sequenceOrder: oldSess.sequenceOrder,
               title: oldSess.title,
               sessionMode: oldSess.sessionMode,
-              startTimeUtc: nextSlot.startUtc,
-              endTimeUtc: nextSlot.endUtc,
-              zoomId: nextSlot.zoomId,
+              startTimeUtc: item.startUtc,
+              endTimeUtc: item.endUtc,
+              plannedDurationMinutes,
+              zoomId: item.zoomId ?? null,
               attendanceStatus: "PENDING",
               rescheduledFromId: oldSess.id,
             },
           })
         );
+
+        for (const asgn of item.assignments) {
+          batchOps.push(
+            prisma.sessionTaskAssignment.create({
+              data: {
+                bookedSessionId: newSessionId,
+                taskId: asgn.taskId,
+                staffId: asgn.staffId,
+                startTimeUtc: new Date(asgn.startUtc),
+                endTimeUtc: new Date(asgn.endUtc),
+              },
+            })
+          );
+        }
 
         batchOps.push(
           prisma.rescheduleLog.create({
@@ -196,6 +314,72 @@ export async function POST(req: Request) {
       await releaseDistributedLock(lockKey, lock.token);
     }
 
+    // Hủy sự kiện cũ trên Lịch chung & đồng bộ các buổi vừa dời lên Freedom – Lịch chung
+    for (const oldEvtId of oldCalendarEventIds) {
+      try {
+        await cancelSharedCalendarEvent(oldEvtId);
+      } catch (calErr) {
+        console.warn(
+          `[RESCHEDULE_CALENDAR_CANCEL_WARN] eventId=${oldEvtId} error=${calErr instanceof Error ? calErr.message : String(calErr)}`
+        );
+      }
+    }
+
+    const syncedSessions = await prisma.bookedSession.findMany({
+      where: { id: { in: createdSessionIds } },
+      include: {
+        zoom: { select: { label: true, meetingUrl: true, passcode: true } },
+        enrollment: {
+          include: {
+            student: { select: { fullName: true, email: true } },
+          },
+        },
+        assignments: {
+          include: {
+            staff: { select: { fullName: true, email: true } },
+            task: { select: { name: true } },
+          },
+        },
+      },
+    });
+
+    for (const sess of syncedSessions) {
+      if (!sess.startTimeUtc || !sess.endTimeUtc) continue;
+      const trainerNames = Array.from(new Set(sess.assignments.map((a) => a.staff.fullName)));
+      const trainerEmails = Array.from(new Set(sess.assignments.map((a) => a.staff.email)));
+      const taskNames = sess.assignments.map((a) => a.task.name);
+      try {
+        const calRes = await syncWorkEventToSharedCalendar({
+          sourceKey: `booked:${sess.id}`,
+          title: `${sess.title} — HV: ${sess.enrollment.student.fullName}${trainerNames.length ? ` | GV: ${trainerNames.join(", ")}` : ""}`,
+          category: sess.sessionMode === "GROUP_RECURRING" ? "GROUP_COACHING" : "COACHING_1_1",
+          startTimeUtc: sess.startTimeUtc,
+          endTimeUtc: sess.endTimeUtc,
+          location: sess.zoom?.meetingUrl ?? undefined,
+          descriptionLines: [
+            `Học viên: ${sess.enrollment.student.fullName} (${sess.enrollment.student.email})`,
+            trainerNames.length ? `Giảng viên phụ trách: ${trainerNames.join(", ")}` : "",
+            taskNames.length ? `Hạng mục công việc: ${taskNames.join(" -> ")}` : "",
+            sess.zoom
+              ? `Link One Zoom: ${sess.zoom.meetingUrl} | Passcode: ${sess.zoom.passcode}`
+              : "",
+            `Lưu ý: Buổi học vừa được dời lịch. Host Key chỉ hiển thị tại Cổng Giảng viên.`,
+          ].filter(Boolean),
+          attendeeEmails: [sess.enrollment.student.email, ...trainerEmails],
+        });
+        if (calRes.eventId) {
+          await prisma.bookedSession.update({
+            where: { id: sess.id },
+            data: { trainerCalendarEventId: calRes.eventId },
+          });
+        }
+      } catch (calErr) {
+        console.warn(
+          `[RESCHEDULE_CALENDAR_SYNC_WARN] sessionId=${sess.id} error=${calErr instanceof Error ? calErr.message : String(calErr)}`
+        );
+      }
+    }
+
     return NextResponse.json({
       rescheduled: true,
       requiresDominoReschedule: evaluation.requiresDominoReschedule,
@@ -204,9 +388,6 @@ export async function POST(req: Request) {
       feeAmount: evaluation.feeAmount,
     });
   } catch (error) {
-    return NextResponse.json(
-      { error: "Lỗi khi thực hiện dời lịch", detail: String(error) },
-      { status: 500 }
-    );
+    return apiErrorResponse("RESCHEDULE_FAILED", "Lỗi khi thực hiện dời lịch.", 500, error);
   }
 }
