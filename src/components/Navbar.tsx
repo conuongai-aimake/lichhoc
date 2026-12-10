@@ -26,7 +26,7 @@ const NAV_ITEMS = [
   { href: "/admin", label: "Quản trị (Admin)", icon: ShieldCheck, roles: ["ADMIN"] },
   { href: "/operator", label: "CSKH (Operator)", icon: UserPlus, roles: ["ADMIN", "OPERATOR"] },
   { href: "/trainer", label: "Giảng viên (Trainer)", icon: CalendarClock, roles: ["ADMIN", "OPERATOR", "STAFF"] },
-  { href: "/reports", label: "Báo cáo GMT+7", icon: BarChart3, roles: ["ADMIN", "OPERATOR"] },
+  { href: "/reports", label: "Báo cáo & Lịch HV", icon: BarChart3, roles: ["ADMIN", "OPERATOR", "STAFF"] },
 ];
 
 export function Navbar() {

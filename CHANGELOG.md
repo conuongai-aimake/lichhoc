@@ -7,6 +7,10 @@
 - **Chuyển cơ sở dữ liệu về thẳng Cloudflare D1** (`@prisma/adapter-d1` + binding `env.DB`, SQLite local cho dev, migration SQL tại `migrations/0001_init_d1.sql`, ghi nhận tại `docs/adr/0002-cloudflare-d1-database.md`).
 - **Bỏ cơ chế auto-complete sau 24 giờ**: Mọi phiên quá giờ kết thúc chuyển sang `PENDING_CONFIRMATION` (Chờ xác nhận) bắt buộc Giảng viên (hoặc Admin xác nhận thay) bấm `[Xác nhận Hoàn thành]`.
 ### Added
+- **Quản lý Lịch đã lên của Học viên cho Quản trị viên, CSKH & Giảng viên/Staff**:
+  - Mở quyền truy cập `/reports` (Báo cáo & Lịch HV) cho `STAFF` bên cạnh `ADMIN` và `OPERATOR`.
+  - Bổ sung API `/api/booked-sessions` (phân trang + lọc theo học viên/giảng viên/trạng thái) và `/api/booked-sessions/[id]` (`PATCH` sửa tiêu đề, giảng viên, phòng Zoom, trạng thái; `DELETE` xóa buổi học + gỡ khỏi Freedom – Lịch chung + ghi `AuditLog`).
+  - Thêm tab **Lịch Học viên** ([StudentSessionsManager.tsx](file:///f:/V%E1%BA%ACN%20H%C3%80NH%20AGENT%20OS/src/components/StudentSessionsManager.tsx)) tại `/reports` hỗ trợ đầy đủ **Xem, Sửa, Dời lịch (quét khung giờ khả dụng + Override nội bộ) và Xóa**.
 - **Kênh nhắc nhở đa tầng (FR-12) & Nhắc xác nhận hoàn thành quá 2 giờ (SRS v1.1 Rule 4A)**:
   - Thêm bảng `reminder_logs` (migration `migrations/0005_reminder_logs.sql`) với unique index theo `window_key` đảm bảo gửi idempotent không trùng lặp.
   - Xây dựng bộ điều phối nhắc lịch `src/lib/reminders.ts` (Email Resend/Webhook, Telegram Bot API kèm nút vào thẳng Zoom/Webhook, Zalo ZNS Webhook) và endpoint cron bảo mật `/api/cron/reminders` (xác thực `CRON_SECRET` hoặc phiên `ADMIN`/`OPERATOR`, khóa đồng thời bằng Distributed Lock).

@@ -14,8 +14,9 @@ import {
   X,
 } from "lucide-react";
 import { SharedCalendarBanner } from "@/components/SharedCalendarBanner";
+import { StudentSessionsManager } from "@/components/StudentSessionsManager";
 
-type ViewMode = "table" | "weekly" | "monthly";
+type ViewMode = "sessions" | "weekly" | "monthly" | "table";
 type ReportType = "staff-hours" | "student-progress" | "reschedule-gaps";
 
 interface CalendarGridItem {
@@ -106,6 +107,7 @@ export default function ReportsPage() {
   }, []);
 
   useEffect(() => {
+    if (viewMode === "sessions") return;
     if (viewMode === "table") {
       setLoading(true);
       fetch(`/api/reports?type=${type}`)
@@ -158,6 +160,7 @@ export default function ReportsPage() {
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex rounded-xl border border-slate-200 bg-white p-1">
             {[
+              { id: "sessions", label: "Lịch Học viên", icon: GraduationCap },
               { id: "weekly", label: "Lịch Tuần", icon: CalendarRange },
               { id: "monthly", label: "Lịch Tháng", icon: CalendarDays },
               { id: "table", label: "Bảng & Excel", icon: Table2 },
@@ -190,7 +193,9 @@ export default function ReportsPage() {
         </div>
       </div>
 
-      {viewMode !== "table" && (
+      {viewMode === "sessions" && <StudentSessionsManager />}
+
+      {viewMode !== "table" && viewMode !== "sessions" && (
         <>
           <SharedCalendarBanner />
           <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">

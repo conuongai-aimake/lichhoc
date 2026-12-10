@@ -52,10 +52,16 @@ export async function middleware(req: NextRequest) {
     );
   }
   if (
-    (pathname.startsWith("/operator") || pathname.startsWith("/reports")) &&
+    pathname.startsWith("/operator") &&
     !userHasAnyRole(user, ["ADMIN", "OPERATOR"])
   ) {
     return NextResponse.redirect(new URL("/trainer", req.url));
+  }
+  if (
+    pathname.startsWith("/reports") &&
+    !userHasAnyRole(user, ["ADMIN", "OPERATOR", "STAFF"])
+  ) {
+    return NextResponse.redirect(new URL("/login", req.url));
   }
 
   if (
