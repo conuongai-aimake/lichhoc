@@ -86,11 +86,38 @@ export async function GET(req: Request) {
       email
     );
     const hasInternalRole = roles.some((r) => r === "ADMIN" || r === "OPERATOR" || r === "STAFF");
-    if (!hasInternalRole) {
-      return NextResponse.redirect(new URL("/login?error=student_use_magic_link", origin));
-    }
-
     const effectiveRole = pickPrimaryRole(roles);
+
+    // Nếu là Học viên đã có hồ sơ ghi danh (Magic Link) -> cấp phiên STUDENT và đưa thẳng tới lịch học cá nhân `/book/<magicToken>`
+    if (!hasInternalRole && dbUser) {
+      const studentEnrollment = await prisma.enrollment.findFirst({
+        where: { studentId: dbUser.id },
+        orderBy: { createdAt: "desc" },
+        select: { magicToken: true },
+      });
+
+      if (!studentEnrollment) {
+        return NextResponse.redirect(new URL("/login?error=student_use_magic_link", origin));
+      }
+
+      const studentToken = await signSessionToken({
+        userId: dbUser.id,
+        email,
+        fullName: dbUser.fullName,
+        role: "STUDENT",
+        roles: ["STUDENT"],
+      });
+
+      const res = NextResponse.redirect(new URL(`/book/${studentEnrollment.magicToken}`, origin));
+      res.cookies.set(SESSION_COOKIE_NAME, studentToken, {
+        httpOnly: true,
+        secure: origin.startsWith("https://"),
+        sameSite: "lax",
+        path: "/",
+        maxAge: 7 * 24 * 60 * 60,
+      });
+      return res;
+    }
 
     const sessionToken = await signSessionToken({
       userId: dbUser?.id ?? `bootstrap_${email}`,

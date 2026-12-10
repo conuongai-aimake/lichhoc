@@ -33,7 +33,7 @@ function LoginContent() {
             Đăng nhập Hệ thống Điều phối
           </h1>
           <p className="text-xs text-slate-500">
-            Dành cho Quản trị viên (Admin), CSKH (Operator) và Giảng viên (Trainer / Staff).
+            Đăng nhập bằng Google: Nhân sự nội bộ vào cổng công việc, Học viên đã ghi danh vào thẳng lịch học cá nhân.
           </p>
         </div>
 
@@ -49,13 +49,13 @@ function LoginContent() {
           className="flex w-full items-center justify-center gap-2.5 rounded-xl bg-slate-900 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800"
         >
           <Lock className="h-4 w-4" />
-          Đăng nhập bằng tài khoản Google nội bộ
+          Đăng nhập bằng tài khoản Google
         </a>
 
         <div className="rounded-xl bg-slate-50 border border-slate-100 p-3.5 text-[11px] text-slate-600 space-y-1">
           <div className="font-semibold text-slate-800">Lưu ý bảo mật:</div>
-          <p>• Chỉ các email Google đã được Admin tạo trong danh mục người dùng mới có quyền đăng nhập.</p>
-          <p>• Học viên đặt lịch trực tiếp qua <strong>Magic Link riêng tư</strong> được CSKH gửi.</p>
+          <p>• Chỉ email đã được cấp tài khoản nội bộ hoặc đã ghi danh chương trình mới có thể truy cập.</p>
+          <p>• Học viên đăng nhập bằng email Google đã ghi danh sẽ được đưa thẳng vào trang lịch học cá nhân (hoặc mở trực tiếp Magic Link trong email).</p>
         </div>
       </div>
     </div>

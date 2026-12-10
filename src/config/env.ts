@@ -24,6 +24,8 @@ const envSchema = z.object({
   REMINDER_EMAIL_WEBHOOK_URL: z.string().optional().default(""),
   REMINDER_ZALO_ZNS_WEBHOOK_URL: z.string().optional().default(""),
   REMINDER_TELEGRAM_WEBHOOK_URL: z.string().optional().default(""),
+  RESEND_API_KEY: z.string().optional().default(""),
+  EMAIL_FROM: z.string().optional().default("LichHoc Coaching <onboarding@resend.dev>"),
 });
 
 export type AppEnv = z.infer<typeof envSchema>;

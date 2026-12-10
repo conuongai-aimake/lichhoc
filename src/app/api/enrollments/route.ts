@@ -3,11 +3,13 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { calculateEndDateUtc } from "@/lib/timezone";
 import { buildMagicLinkUrl, generateMagicToken } from "@/lib/auth";
+import { sendMagicLinkEmail } from "@/lib/email";
 import { apiErrorResponse, parsePagination } from "@/lib/api-error";
 
 const createEnrollmentSchema = z.object({
   studentEmail: z.string().email(),
   studentFullName: z.string().min(2),
+  studentPhoneZalo: z.string().optional().default(""),
   studentTimezone: z.string().default("Asia/Ho_Chi_Minh"),
   templateId: z.string().min(1),
   startDateUtc: z.string().datetime(),
@@ -19,7 +21,17 @@ export async function GET(req: Request) {
     const [enrollments, total] = await Promise.all([
       prisma.enrollment.findMany({
         include: {
-          student: { select: { id: true, email: true, fullName: true, timezone: true } },
+          student: {
+            select: {
+              id: true,
+              email: true,
+              fullName: true,
+              phoneZalo: true,
+              bookingLocked: true,
+              feeBalanceVnd: true,
+              timezone: true,
+            },
+          },
           template: {
             select: {
               id: true,
@@ -74,7 +86,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const { studentEmail, studentFullName, studentTimezone, templateId, startDateUtc } = parsed.data;
+    const { studentEmail, studentFullName, studentPhoneZalo, studentTimezone, templateId, startDateUtc } = parsed.data;
     const template = await prisma.programTemplate.findUnique({
       where: { id: templateId },
       include: { templateSessions: { orderBy: { sequenceOrder: "asc" } } },
@@ -90,11 +102,17 @@ export async function POST(req: Request) {
 
     const student = await prisma.user.upsert({
       where: { email: studentEmail.toLowerCase() },
-      update: { fullName: studentFullName, timezone: studentTimezone },
+      update: {
+        fullName: studentFullName,
+        timezone: studentTimezone,
+        ...(studentPhoneZalo ? { phoneZalo: studentPhoneZalo } : {}),
+      },
       create: {
         email: studentEmail.toLowerCase(),
         fullName: studentFullName,
+        phoneZalo: studentPhoneZalo,
         role: "STUDENT",
+        roles: ["STUDENT"],
         timezone: studentTimezone,
       },
     });
@@ -140,10 +158,21 @@ export async function POST(req: Request) {
       },
     });
 
+    const magicLinkUrl = buildMagicLinkUrl(magicToken);
+    const emailResult = await sendMagicLinkEmail({
+      toEmail: student.email,
+      studentName: student.fullName,
+      programName: template.name,
+      startDateUtc: startDate,
+      endDateUtc: endDate,
+      magicLinkUrl,
+    });
+
     return NextResponse.json(
       {
         enrollment,
-        magicLinkUrl: buildMagicLinkUrl(magicToken),
+        magicLinkUrl,
+        emailResult,
         autoEnrolledCohortEvents: eligibleCohortEvents.map((e) => ({
           id: e.id,
           title: e.title,

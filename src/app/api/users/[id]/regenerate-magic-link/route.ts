@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { buildMagicLinkUrl, generateMagicToken } from "@/lib/auth";
+import { sendMagicLinkEmail } from "@/lib/email";
 import { apiErrorResponse } from "@/lib/api-error";
 
 /**
@@ -29,6 +30,21 @@ export async function POST(
     const updated = await prisma.enrollment.update({
       where: { id: enrollment.id },
       data: { magicToken: newToken },
+      include: {
+        student: { select: { email: true, fullName: true } },
+        template: { select: { name: true } },
+      },
+    });
+
+    const magicLinkUrl = buildMagicLinkUrl(newToken);
+    const emailResult = await sendMagicLinkEmail({
+      toEmail: updated.student.email,
+      studentName: updated.student.fullName,
+      programName: updated.template.name,
+      startDateUtc: updated.startDate,
+      endDateUtc: updated.endDate,
+      magicLinkUrl,
+      isRegenerated: true,
     });
 
     await prisma.auditLog.create({
@@ -37,14 +53,15 @@ export async function POST(
         action: "MAGIC_LINK_REGENERATED",
         targetType: "Enrollment",
         targetId: updated.id,
-        details: { studentId },
+        details: { studentId, emailSent: emailResult.sent },
       },
     });
 
     return NextResponse.json({
       enrollmentId: updated.id,
       magicToken: newToken,
-      magicLinkUrl: buildMagicLinkUrl(newToken),
+      magicLinkUrl,
+      emailResult,
     });
   } catch (error) {
     return apiErrorResponse("MAGIC_LINK_REGEN_FAILED", "Không thể cấp lại Magic Link", 500, error);

@@ -1,19 +1,17 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import {
   Users,
   Shield,
-  GraduationCap,
-  KeyRound,
-  Lock,
-  Unlock,
   RefreshCw,
   FileClock,
   CheckCircle2,
   AlertTriangle,
   Pencil,
   Trash2,
+  ArrowRight,
 } from "lucide-react";
 
 interface DirectoryUser {
@@ -63,7 +61,7 @@ interface PendingSession {
 }
 
 export function AdminUserDirectory({ tasks }: { tasks: Array<{ id: string; name: string }> }) {
-  const [group, setGroup] = useState<"admin_operator" | "staff" | "student" | "audit">("staff");
+  const [group, setGroup] = useState<"admin_operator" | "staff" | "audit">("staff");
   const [users, setUsers] = useState<DirectoryUser[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [pendingConfirmations, setPendingConfirmations] = useState<PendingSession[]>([]);
@@ -180,22 +178,6 @@ export function AdminUserDirectory({ tasks }: { tasks: Array<{ id: string; name:
     }
   }
 
-  async function toggleBookingLock(u: DirectoryUser) {
-    const res = await fetch(`/api/users/${u.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ bookingLocked: !u.bookingLocked }),
-    });
-    if (res.ok) {
-      setNotice(
-        !u.bookingLocked
-          ? `Đã khóa quyền đặt lịch của ${u.fullName}.`
-          : `Đã mở lại quyền đặt lịch cho ${u.fullName}.`
-      );
-      loadDirectory();
-    }
-  }
-
   async function toggleStaffStatus(u: DirectoryUser) {
     const nextStatus = u.status === "ACTIVE" ? "ON_LEAVE" : "ACTIVE";
     const res = await fetch(`/api/users/${u.id}`, {
@@ -206,18 +188,6 @@ export function AdminUserDirectory({ tasks }: { tasks: Array<{ id: string; name:
     if (res.ok) {
       setNotice(`Đã chuyển trạng thái ${u.fullName} sang ${nextStatus}.`);
       loadDirectory();
-    }
-  }
-
-  async function regenerateMagicLink(studentId: string) {
-    const res = await fetch(`/api/users/${studentId}/regenerate-magic-link`, { method: "POST" });
-    const data = await res.json();
-    if (res.ok) {
-      navigator.clipboard?.writeText(data.magicLinkUrl);
-      setNotice(`Đã cấp lại Magic Link mới (đã copy vào clipboard): ${data.magicLinkUrl}`);
-      loadDirectory();
-    } else {
-      setNotice(data.error ?? "Không thể cấp lại Magic Link");
     }
   }
 
@@ -281,34 +251,42 @@ export function AdminUserDirectory({ tasks }: { tasks: Array<{ id: string; name:
         </div>
       )}
 
-      <div className="flex flex-wrap gap-2">
-        {[
-          { id: "admin_operator", label: "1. Admin & CSKH (Operator)", icon: Shield },
-          { id: "staff", label: "2. Giảng viên / Staff", icon: Users },
-          { id: "student", label: "3. Học viên / Khách hàng", icon: GraduationCap },
-          { id: "audit", label: "Nhật ký hệ thống (Audit Log)", icon: FileClock },
-        ].map((t) => {
-          const Icon = t.icon;
-          return (
-            <button
-              key={t.id}
-              onClick={() => {
-                setGroup(t.id as typeof group);
-                if (t.id === "admin_operator") setSelectedRoles(["OPERATOR"]);
-                if (t.id === "staff") setSelectedRoles(["STAFF"]);
-                if (t.id === "student") setSelectedRoles(["STUDENT"]);
-              }}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
-                group === t.id
-                  ? "bg-slate-900 text-white"
-                  : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              {t.label}
-            </button>
-          );
-        })}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap gap-2">
+          {[
+            { id: "admin_operator", label: "1. Admin & CSKH (Operator)", icon: Shield },
+            { id: "staff", label: "2. Giảng viên / Staff", icon: Users },
+            { id: "audit", label: "Nhật ký hệ thống (Audit Log)", icon: FileClock },
+          ].map((t) => {
+            const Icon = t.icon;
+            return (
+              <button
+                key={t.id}
+                onClick={() => {
+                  setGroup(t.id as typeof group);
+                  if (t.id === "admin_operator") setSelectedRoles(["OPERATOR"]);
+                  if (t.id === "staff") setSelectedRoles(["STAFF"]);
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+                  group === t.id
+                    ? "bg-slate-900 text-white"
+                    : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {t.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <Link
+          href="/operator"
+          className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+        >
+          Học viên &amp; Ghi danh quản lý tại Cổng CSKH
+          <ArrowRight className="h-3.5 w-3.5" />
+        </Link>
       </div>
 
       {group === "audit" ? (
@@ -368,15 +346,14 @@ export function AdminUserDirectory({ tasks }: { tasks: Array<{ id: string; name:
             />
             <div className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
               <div className="font-semibold text-slate-700">
-                Vai trò (có thể chọn nhiều vai trò cùng lúc):
+                Vai trò nội bộ (có thể chọn nhiều vai trò cùng lúc):
               </div>
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="grid grid-cols-1 gap-1.5">
                 {(
                   [
-                    ["ADMIN", "Quản trị (ADMIN)"],
-                    ["OPERATOR", "CSKH (OPERATOR)"],
-                    ["STAFF", "Giảng viên (STAFF)"],
-                    ["STUDENT", "Học viên (STUDENT)"],
+                    ["ADMIN", "Quản trị viên (ADMIN)"],
+                    ["OPERATOR", "Tư vấn / CSKH (OPERATOR)"],
+                    ["STAFF", "Giảng viên / Mentor (STAFF)"],
                   ] as const
                 ).map(([code, label]) => (
                   <label key={code} className="flex items-center gap-1.5 cursor-pointer">
@@ -539,28 +516,6 @@ export function AdminUserDirectory({ tasks }: { tasks: Array<{ id: string; name:
                           {u.status === "ACTIVE" ? "Đặt On Leave" : "Kích hoạt lại"}
                         </button>
                       )}
-                      {isStudent && (
-                        <>
-                          <button
-                            onClick={() => regenerateMagicLink(u.id)}
-                            className="inline-flex items-center gap-1 rounded-lg bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
-                          >
-                            <KeyRound className="h-3.5 w-3.5" />
-                            Cấp lại Magic Link
-                          </button>
-                          <button
-                            onClick={() => toggleBookingLock(u)}
-                            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold ${
-                              u.bookingLocked
-                                ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-                                : "bg-rose-50 text-rose-700 hover:bg-rose-100"
-                            }`}
-                          >
-                            {u.bookingLocked ? <Unlock className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
-                            {u.bookingLocked ? "Mở khóa" : "Khóa đặt lịch"}
-                          </button>
-                        </>
-                      )}
                       <button
                         onClick={() => {
                           setEditingUserId(u.id);
@@ -610,7 +565,7 @@ export function AdminUserDirectory({ tasks }: { tasks: Array<{ id: string; name:
                           )}
                         </div>
                         <div className="flex flex-wrap items-center gap-3">
-                          {(["ADMIN", "OPERATOR", "STAFF", "STUDENT"] as const).map((rCode) => (
+                          {(["ADMIN", "OPERATOR", "STAFF"] as const).map((rCode) => (
                             <label key={rCode} className="flex items-center gap-1 font-medium cursor-pointer">
                               <input
                                 type="checkbox"
