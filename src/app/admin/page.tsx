@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Plus, Video, Layers, Briefcase, Settings2, CalendarDays, Trash2 } from "lucide-react";
+import { Plus, Video, Layers, Briefcase, Settings2, CalendarDays, Trash2, Users } from "lucide-react";
+import { AdminUserDirectory } from "@/components/AdminUserDirectory";
 
 interface TaskItem {
   id: string;
@@ -51,7 +52,7 @@ interface MasterEventItem {
 }
 
 export default function AdminPage() {
-  const [tab, setTab] = useState<"tasks" | "zoom" | "templates" | "events">("tasks");
+  const [tab, setTab] = useState<"users" | "tasks" | "zoom" | "templates" | "events">("users");
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [rooms, setRooms] = useState<ZoomRoom[]>([]);
   const [maxConcurrentZoom, setMaxConcurrentZoom] = useState<number>(5);
@@ -262,6 +263,7 @@ export default function AdminPage() {
 
         <div className="flex flex-wrap rounded-xl border border-slate-200 bg-white p-1">
           {[
+            { id: "users", label: "Con người & Audit Log", icon: Users },
             { id: "tasks", label: "Kho đầu việc", icon: Briefcase },
             { id: "zoom", label: "Kho One Zoom", icon: Video },
             { id: "templates", label: "Program Templates", icon: Layers },
@@ -291,6 +293,8 @@ export default function AdminPage() {
           {message}
         </div>
       )}
+
+      {tab === "users" && <AdminUserDirectory tasks={tasks} />}
 
       {tab === "tasks" && (
         <div className="grid gap-6 lg:grid-cols-3">

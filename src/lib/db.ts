@@ -1,29 +1,49 @@
 import { PrismaClient } from "@prisma/client";
-import { PrismaNeon } from "@prisma/adapter-neon";
+import { PrismaD1 } from "@prisma/adapter-d1";
+import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { loadEnv } from "@/config/env";
 
 const globalForPrisma = globalThis as unknown as {
-  prisma: PrismaClient | undefined;
+  localPrisma: PrismaClient | undefined;
 };
 
-function createPrismaClient(): PrismaClient {
-  const env = loadEnv();
-  const logLevel: Array<"error" | "warn"> =
-    env.NODE_ENV === "development" ? ["error", "warn"] : ["error"];
-
-  if (env.DATABASE_URL) {
-    const adapter = new PrismaNeon({ connectionString: env.DATABASE_URL });
-    return new PrismaClient({
-      adapter,
-      log: logLevel,
-    });
+/**
+ * Lấy PrismaClient tương thích cả Cloudflare Workers (D1 native binding `env.DB`)
+ * lẫn môi trường Local Node.js (SQLite `file:./dev.db`).
+ */
+export function getDb(): PrismaClient {
+  let d1Binding: unknown;
+  try {
+    const ctx = getCloudflareContext();
+    d1Binding = (ctx?.env as { DB?: unknown } | undefined)?.DB;
+  } catch (err) {
+    // Ngoài Cloudflare Workers runtime (pnpm dev / vitest / seed), getCloudflareContext() ném lỗi có chủ đích
+    if (loadEnv().NODE_ENV === "production") {
+      console.warn(
+        `[DB_CF_CONTEXT_UNAVAILABLE] Fallback SQLite local: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
   }
 
-  return new PrismaClient({ log: logLevel });
+  if (d1Binding) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const adapter = new PrismaD1(d1Binding as any);
+    return new PrismaClient({ adapter });
+  }
+
+  if (!globalForPrisma.localPrisma) {
+    const env = loadEnv();
+    globalForPrisma.localPrisma = new PrismaClient({
+      log: env.NODE_ENV === "development" ? ["error", "warn"] : ["error"],
+    });
+  }
+  return globalForPrisma.localPrisma;
 }
 
-export const prisma = globalForPrisma.prisma ?? createPrismaClient();
-
-if (loadEnv().NODE_ENV !== "production") {
-  globalForPrisma.prisma = prisma;
-}
+export const prisma: PrismaClient = new Proxy({} as PrismaClient, {
+  get(_target, prop, receiver) {
+    const client = getDb();
+    const value = Reflect.get(client, prop, receiver);
+    return typeof value === "function" ? value.bind(client) : value;
+  },
+});

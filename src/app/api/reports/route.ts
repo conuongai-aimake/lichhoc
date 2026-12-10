@@ -28,20 +28,33 @@ export async function GET(req: Request) {
       });
 
       const rows = staffList.map((staff) => {
-        let oneOnOneHours = 0;
-        let groupHours = 0;
+        let plannedOneOnOneHours = 0;
+        let plannedGroupHours = 0;
+        let actualTotalHours = 0;
+        let totalOvertimeMinutes = 0;
         const shiftsByDayGmt7 = new Map<string, Array<{ startUtc: Date; endUtc: Date }>>();
 
         for (const a of staff.sessionTaskAssignments) {
-          const hrs = (a.endTimeUtc.getTime() - a.startTimeUtc.getTime()) / 3_600_000;
-          if (a.bookedSession.sessionMode === "ONE_ON_ONE") oneOnOneHours += hrs;
-          else groupHours += hrs;
+          const plannedHrs = (a.endTimeUtc.getTime() - a.startTimeUtc.getTime()) / 3_600_000;
+          if (a.bookedSession.sessionMode === "ONE_ON_ONE") plannedOneOnOneHours += plannedHrs;
+          else plannedGroupHours += plannedHrs;
+
+          const actualHrs =
+            a.bookedSession.actualDurationMinutes !== null &&
+            a.bookedSession.actualDurationMinutes !== undefined
+              ? a.bookedSession.actualDurationMinutes / 60
+              : plannedHrs;
+          actualTotalHours += actualHrs;
+          totalOvertimeMinutes += a.bookedSession.overtimeMinutes ?? 0;
 
           const dayKey = new Intl.DateTimeFormat("en-CA", { timeZone: VIETNAM_TIMEZONE }).format(
             a.startTimeUtc
           );
           const list = shiftsByDayGmt7.get(dayKey) ?? [];
-          list.push({ startUtc: a.startTimeUtc, endUtc: a.endTimeUtc });
+          list.push({
+            startUtc: a.startTimeUtc,
+            endUtc: a.bookedSession.actualEndTimeUtc ?? a.endTimeUtc,
+          });
           shiftsByDayGmt7.set(dayKey, list);
         }
 
@@ -50,17 +63,20 @@ export async function GET(req: Request) {
           if (hasReachedFiveHourCap(dayShifts)) fiveHourCapHits += 1;
         }
 
-        const totalHours = Number((oneOnOneHours + groupHours).toFixed(2));
+        const plannedHours = Number((plannedOneOnOneHours + plannedGroupHours).toFixed(2));
+        const actualHours = Number(actualTotalHours.toFixed(2));
         return {
           staffId: staff.id,
           fullName: staff.fullName,
           email: staff.email,
           totalSessions: staff.sessionTaskAssignments.length,
-          oneOnOneHours: Number(oneOnOneHours.toFixed(2)),
-          groupHours: Number(groupHours.toFixed(2)),
-          totalHours,
+          oneOnOneHours: Number(plannedOneOnOneHours.toFixed(2)),
+          groupHours: Number(plannedGroupHours.toFixed(2)),
+          plannedHours,
+          actualHours,
+          overtimeMinutes: totalOvertimeMinutes,
           fiveHourCapHits,
-          utilizationPct: Math.min(100, Math.round((totalHours / 40) * 100)),
+          utilizationPct: Math.min(100, Math.round((actualHours / 40) * 100)),
         };
       });
 
@@ -70,9 +86,11 @@ export async function GET(req: Request) {
             "Nhân sự",
             "Email",
             "Tổng số buổi",
-            "Giờ 1:1",
-            "Giờ Group",
-            "Tổng giờ (GMT+7)",
+            "Giờ 1:1 (Kế hoạch)",
+            "Giờ Group (Kế hoạch)",
+            "Tổng giờ kế hoạch (Planned Hours)",
+            "Tổng giờ thực tế (Actual Hours)",
+            "Overtime (phút)",
             "Số lần chạm trần 5h/ngày",
             "Tỷ lệ lấp đầy (%)",
           ],
@@ -82,7 +100,9 @@ export async function GET(req: Request) {
             r.totalSessions,
             r.oneOnOneHours,
             r.groupHours,
-            r.totalHours,
+            r.plannedHours,
+            r.actualHours,
+            r.overtimeMinutes,
             r.fiveHourCapHits,
             `${r.utilizationPct}%`,
           ])

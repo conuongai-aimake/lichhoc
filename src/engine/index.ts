@@ -5,3 +5,4 @@ export * from "./zoom-allocator";
 export * from "./batch-validator";
 export * from "./domino-reschedule";
 export * from "./availability";
+export * from "./overtime";

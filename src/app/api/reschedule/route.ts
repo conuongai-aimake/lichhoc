@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { evaluateDominoReschedule } from "@/engine";
 
@@ -171,8 +170,7 @@ export async function POST(req: Request) {
             paidRescheduleApproved: false, // consume approval token if used
           },
         });
-      },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
+      }
     );
 
     return NextResponse.json({

@@ -1,7 +1,14 @@
 # Changelog
 
 ## [Unreleased]
+### Changed
+- **Chuyển cơ sở dữ liệu về thẳng Cloudflare D1** (`@prisma/adapter-d1` + binding `env.DB`, SQLite local cho dev, migration SQL tại `migrations/0001_init_d1.sql`, ghi nhận tại `docs/adr/0002-cloudflare-d1-database.md`).
+- **Bỏ cơ chế auto-complete sau 24 giờ**: Mọi phiên quá giờ kết thúc chuyển sang `PENDING_CONFIRMATION` (Chờ xác nhận) bắt buộc Giảng viên (hoặc Admin xác nhận thay) bấm `[Xác nhận Hoàn thành]`.
 ### Added
+- **Phân hệ Quản trị Con người & Audit Log (SRS v1.1)**: CRUD tách biệt 3 nhóm Admin/Operator (phân quyền chi tiết + Audit Log), Trainer/Staff (kỹ năng, định mức giờ/tuần, Active/On Leave, Google Calendar status), Student (SĐT/Zalo, lịch sử gói, cấp lại Magic Link, khóa đặt lịch, công nợ).
+- **Báo cáo Calendar Grid View (GMT+7)**: Lịch Tuần (07:00–23:00 × T2–CN, mã màu 4 loại, lọc Giảng viên/Phòng Zoom) & Lịch Tháng (cảnh báo đỏ chạm trần 5h / thiếu Zoom + phóng to chi tiết ngày).
+- **Responsive Desktop & Mobile**: Giỏ lịch 2 cột trên Desktop / Bottom Drawer trên Mobile; Lịch tuần 7 cột / Day-by-Day Agenda trên Mobile; Action Card 1 chạm cho Giảng viên.
+- **Quản lý Overtime & Overlap Alert**: Thuật toán `evaluateOvertimeImpact()` phát hiện đè ca kế tiếp hoặc phá vỡ nghỉ 1,5h sau 5h, tách rõ cột Planned Hours vs Actual Hours + Overtime trên báo cáo FR-14 & CSV.
 - Áp dụng bộ quy tắc chuẩn hóa `AGENTS.md` cho toàn dự án (`project_mode: PRODUCTION`).
 - Tạo nguồn đọc & kiểm tra biến môi trường duy nhất tại `src/config/env.ts` (chặn thiếu `ENCRYPTION_KEY` ở production) kèm bộ test `src/config/env.test.ts`.
 - Chuẩn hóa phân trang (`limit`/`offset`, trần 200) và format lỗi có mã lỗi qua `src/lib/api-error.ts` cho các API danh sách.

@@ -49,10 +49,11 @@ commands:
 **Không bao giờ đọc/tìm trong:** `node_modules/`, `dist/`, `build/`, `.next/`, `.open-next/`, `.wrangler/`, `coverage/`, `pnpm-lock.yaml`.
 
 ### Ghi chú cho agent (bộ nhớ dự án)
-- Prisma chạy trên Cloudflare Workers (`workerd` edge runtime) bắt buộc đi qua `@prisma/adapter-neon` (`src/lib/db.ts`); không xóa adapter này.
-- Toàn bộ timestamp trong PostgreSQL lưu chuẩn UTC (`Timestamptz`); phân hệ Báo cáo cố định hiển thị & xuất CSV theo `Asia/Ho_Chi_Minh` (GMT+7).
+- Database chính thức là **Cloudflare D1** (`@prisma/adapter-d1`, binding `env.DB` trong `wrangler.jsonc`); ở máy local dùng SQLite (`file:./dev.db`). Migration SQL đặt tại `migrations/0001_init_d1.sql`.
+- Toàn bộ timestamp lưu chuẩn UTC; phân hệ Báo cáo cố định hiển thị & xuất CSV theo `Asia/Ho_Chi_Minh` (GMT+7).
 - `host_key` phòng One Zoom và `google_refresh_token` luôn mã hóa AES-256-GCM; chỉ giải mã `host_key` cho đúng giảng viên phụ trách buổi học.
 - Môi trường deploy chia 3 nhánh: `dev` (`lichhoc-dev`), `test` (`lichhoc-test`), `main` (`lichhoc`).
+- Phiên học **không tự hoàn thành sau 24h**: bắt buộc xác nhận hoàn thành thủ công + ghi nhận Overtime (`evaluateOvertimeImpact`).
 
 ---
 

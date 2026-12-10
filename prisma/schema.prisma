@@ -3,9 +3,8 @@ generator client {
 }
 
 datasource db {
-  provider  = "postgresql"
-  url       = env("DATABASE_URL")
-  directUrl = env("DIRECT_URL")
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
 }
 
 enum UserRole {
@@ -17,8 +16,14 @@ enum UserRole {
 
 enum RecordStatus {
   ACTIVE
+  ON_LEAVE
   INACTIVE
   ARCHIVED
+}
+
+enum CalendarConnectionStatus {
+  CONNECTED
+  DISCONNECTED
 }
 
 enum ProgramTier {
@@ -59,6 +64,7 @@ enum EnrollmentStatus {
 
 enum AttendanceStatus {
   PENDING
+  PENDING_CONFIRMATION
   COMPLETED
   NO_SHOW
   RESCHEDULED
@@ -98,12 +104,16 @@ model User {
   id                 String       @id @default(cuid())
   email              String       @unique
   fullName           String       @map("full_name")
+  phoneZalo          String       @default("") @map("phone_zalo")
   role               UserRole     @default(STUDENT)
+  permissions        Json?
+  bookingLocked      Boolean      @default(false) @map("booking_locked")
+  feeBalanceVnd      Int          @default(0) @map("fee_balance_vnd")
   timezone           String       @default("Asia/Ho_Chi_Minh")
   googleRefreshToken String?      @map("google_refresh_token")
   status             RecordStatus @default(ACTIVE)
-  createdAt          DateTime     @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt          DateTime     @updatedAt @map("updated_at") @db.Timestamptz
+  createdAt          DateTime     @default(now()) @map("created_at")
+  updatedAt          DateTime     @updatedAt @map("updated_at")
 
   staffProfile           StaffProfile?
   enrollments            Enrollment[]
@@ -111,6 +121,7 @@ model User {
   scheduleEvents         StaffScheduleEvent[]    @relation("StaffScheduleEvents")
   rescheduleLogsAsActor  RescheduleLog[]         @relation("RescheduleActor")
   rescheduleLogsAsStaff  RescheduleLog[]         @relation("FreedStaff")
+  auditLogs              AuditLog[]              @relation("AuditActor")
 
   @@map("users")
 }
@@ -121,9 +132,9 @@ model TaskLibrary {
   description       String   @default("")
   durationMinutes   Int      @map("duration_minutes")
   bufferMinutes     Int      @default(10) @map("buffer_minutes")
-  requiredSkillTags Json     @default("[]") @map("required_skill_tags")
-  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz
+  requiredSkillTags Json?    @map("required_skill_tags")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
 
   assignments SessionTaskAssignment[]
 
@@ -131,14 +142,16 @@ model TaskLibrary {
 }
 
 model StaffProfile {
-  id                    String   @id @default(cuid())
-  userId                String   @unique @map("user_id")
-  capableTaskIds        Json     @default("[]") @map("capable_task_ids")
-  weeklyWorkingHours    Json     @default("{}") @map("weekly_working_hours")
-  mandatoryRestBlocks   Json     @default("[]") @map("mandatory_rest_blocks")
-  externalBusyBlocks    Json     @default("[]") @map("external_busy_blocks")
-  calendarSyncChannelId String?  @map("calendar_sync_channel_id")
-  updatedAt             DateTime @updatedAt @map("updated_at") @db.Timestamptz
+  id                       String                   @id @default(cuid())
+  userId                   String                   @unique @map("user_id")
+  capableTaskIds           Json?                    @map("capable_task_ids")
+  weeklyWorkingHours       Json?                    @map("weekly_working_hours")
+  weeklyHoursQuota         Int                      @default(40) @map("weekly_hours_quota")
+  mandatoryRestBlocks      Json?                    @map("mandatory_rest_blocks")
+  externalBusyBlocks       Json?                    @map("external_busy_blocks")
+  calendarSyncChannelId    String?                  @map("calendar_sync_channel_id")
+  calendarConnectionStatus CalendarConnectionStatus @default(CONNECTED) @map("calendar_connection_status")
+  updatedAt                DateTime                 @updatedAt @map("updated_at")
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -154,8 +167,8 @@ model ZoomPool {
   hostKeyEncrypted String       @map("host_key")
   capacityTier     Int          @default(100) @map("capacity_tier")
   status           RecordStatus @default(ACTIVE)
-  createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt        DateTime     @updatedAt @map("updated_at") @db.Timestamptz
+  createdAt        DateTime     @default(now()) @map("created_at")
+  updatedAt        DateTime     @updatedAt @map("updated_at")
 
   masterEvents   MasterEvent[]
   bookedSessions BookedSession[]
@@ -171,9 +184,9 @@ model ProgramTemplate {
   maxSessionsPerWeek      Int            @default(2) @map("max_sessions_per_week")
   minHoursBetweenSessions Int            @default(24) @map("min_hours_between_sessions")
   freeRescheduleLimit     Int            @default(2) @map("free_reschedule_limit")
-  autoCohortTiers         Json           @default("[]") @map("auto_cohort_tiers")
-  createdAt               DateTime       @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt               DateTime       @updatedAt @map("updated_at") @db.Timestamptz
+  autoCohortTiers         Json?          @map("auto_cohort_tiers")
+  createdAt               DateTime       @default(now()) @map("created_at")
+  updatedAt               DateTime       @updatedAt @map("updated_at")
 
   templateSessions TemplateSession[]
   enrollments      Enrollment[]
@@ -187,7 +200,7 @@ model TemplateSession {
   sequenceOrder Int           @map("sequence_order")
   title         String
   sessionMode   SessionMode   @map("session_mode")
-  taskIds       Json          @default("[]") @map("task_ids")
+  taskIds       Json?         @map("task_ids")
   executionType ExecutionType @default(SEQUENTIAL) @map("execution_type")
 
   template ProgramTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
@@ -200,14 +213,14 @@ model MasterEvent {
   id           String          @id @default(cuid())
   title        String
   eventType    MasterEventType @map("event_type")
-  allowedTiers Json            @default("[]") @map("allowed_tiers")
-  startTimeUtc DateTime        @map("start_time_utc") @db.Timestamptz
-  endTimeUtc   DateTime        @map("end_time_utc") @db.Timestamptz
-  trainerIds   Json            @default("[]") @map("trainer_ids")
+  allowedTiers Json?           @map("allowed_tiers")
+  startTimeUtc DateTime        @map("start_time_utc")
+  endTimeUtc   DateTime        @map("end_time_utc")
+  trainerIds   Json?           @map("trainer_ids")
   zoomId       String?         @map("zoom_id")
   maxCapacity  Int             @default(30) @map("max_capacity")
-  createdAt    DateTime        @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt    DateTime        @updatedAt @map("updated_at") @db.Timestamptz
+  createdAt    DateTime        @default(now()) @map("created_at")
+  updatedAt    DateTime        @updatedAt @map("updated_at")
 
   zoom           ZoomPool?       @relation(fields: [zoomId], references: [id], onDelete: SetNull)
   bookedSessions BookedSession[]
@@ -220,15 +233,15 @@ model Enrollment {
   id                     String           @id @default(cuid())
   studentId              String           @map("student_id")
   templateId             String           @map("template_id")
-  startDate              DateTime         @map("start_date") @db.Timestamptz
-  endDate                DateTime         @map("end_date") @db.Timestamptz
+  startDate              DateTime         @map("start_date")
+  endDate                DateTime         @map("end_date")
   magicToken             String           @unique @map("magic_token")
   rescheduleUsedCount    Int              @default(0) @map("reschedule_used_count")
   paidRescheduleApproved Boolean          @default(false) @map("paid_reschedule_approved")
   isInitialBooked        Boolean          @default(false) @map("is_initial_booked")
   status                 EnrollmentStatus @default(PENDING_BOOKING)
-  createdAt              DateTime         @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt              DateTime         @updatedAt @map("updated_at") @db.Timestamptz
+  createdAt              DateTime         @default(now()) @map("created_at")
+  updatedAt              DateTime         @updatedAt @map("updated_at")
 
   student        User            @relation(fields: [studentId], references: [id], onDelete: Cascade)
   template       ProgramTemplate @relation(fields: [templateId], references: [id], onDelete: Restrict)
@@ -245,15 +258,22 @@ model BookedSession {
   sequenceOrder          Int              @map("sequence_order")
   title                  String
   sessionMode            SessionMode      @map("session_mode")
-  startTimeUtc           DateTime?        @map("start_time_utc") @db.Timestamptz
-  endTimeUtc             DateTime?        @map("end_time_utc") @db.Timestamptz
+  startTimeUtc           DateTime?        @map("start_time_utc")
+  endTimeUtc             DateTime?        @map("end_time_utc")
+  actualEndTimeUtc       DateTime?        @map("actual_end_time_utc")
+  plannedDurationMinutes Int?             @map("planned_duration_minutes")
+  actualDurationMinutes  Int?             @map("actual_duration_minutes")
+  overtimeMinutes        Int              @default(0) @map("overtime_minutes")
+  overtimeOverlapAlert   Boolean          @default(false) @map("overtime_overlap_alert")
+  completedById          String?          @map("completed_by_id")
+  completedAtUtc         DateTime?        @map("completed_at_utc")
   zoomId                 String?          @map("zoom_id")
   attendanceStatus       AttendanceStatus @default(PENDING) @map("attendance_status")
   rescheduledFromId      String?          @map("rescheduled_from_id")
   studentCalendarEventId String?          @map("student_calendar_event_id")
   trainerCalendarEventId String?          @map("trainer_calendar_event_id")
-  createdAt              DateTime         @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt              DateTime         @updatedAt @map("updated_at") @db.Timestamptz
+  createdAt              DateTime         @default(now()) @map("created_at")
+  updatedAt              DateTime         @updatedAt @map("updated_at")
 
   enrollment      Enrollment              @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
   masterEvent     MasterEvent?            @relation(fields: [masterEventId], references: [id], onDelete: SetNull)
@@ -274,8 +294,8 @@ model SessionTaskAssignment {
   bookedSessionId String   @map("booked_session_id")
   taskId          String   @map("task_id")
   staffId         String   @map("staff_id")
-  startTimeUtc    DateTime @map("start_time_utc") @db.Timestamptz
-  endTimeUtc      DateTime @map("end_time_utc") @db.Timestamptz
+  startTimeUtc    DateTime @map("start_time_utc")
+  endTimeUtc      DateTime @map("end_time_utc")
 
   bookedSession BookedSession @relation(fields: [bookedSessionId], references: [id], onDelete: Cascade)
   task          TaskLibrary   @relation(fields: [taskId], references: [id], onDelete: Restrict)
@@ -291,13 +311,13 @@ model RescheduleLog {
   actorId           String            @map("actor_id")
   oldSessionId      String            @map("old_session_id")
   newSessionId      String?           @map("new_session_id")
-  freedStartUtc     DateTime          @map("freed_start_utc") @db.Timestamptz
-  freedEndUtc       DateTime          @map("freed_end_utc") @db.Timestamptz
+  freedStartUtc     DateTime          @map("freed_start_utc")
+  freedEndUtc       DateTime          @map("freed_end_utc")
   freedStaffId      String?           @map("freed_staff_id")
   isPaidReschedule  Boolean           @default(false) @map("is_paid_reschedule")
   feeAmount         Int               @default(0) @map("fee_amount")
   reallocatedStatus ReallocatedStatus @default(OPEN) @map("reallocated_status")
-  createdAt         DateTime          @default(now()) @map("created_at") @db.Timestamptz
+  createdAt         DateTime          @default(now()) @map("created_at")
 
   enrollment Enrollment     @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
   actor      User           @relation("RescheduleActor", fields: [actorId], references: [id], onDelete: Restrict)
@@ -312,15 +332,11 @@ model RescheduleLog {
 model SystemSetting {
   key       String   @id
   value     String
-  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
+  updatedAt DateTime @updatedAt @map("updated_at")
 
   @@map("system_settings")
 }
 
-/// Bảng lịch sự kiện & công việc đa phân hệ của nhân sự:
-/// - Loại trừ thời gian khỏi ma trận booking (blocksBooking)
-/// - Tùy chọn tính vào giới hạn sức khỏe 5h/1.5h (countsTowardHealthRule)
-/// - Sẵn sàng mở rộng quản lý công việc cho các phân hệ tương lai qua sourceModule, externalRefId & metadata
 model StaffScheduleEvent {
   id                     String               @id @default(cuid())
   staffId                String               @map("staff_id")
@@ -330,18 +346,35 @@ model StaffScheduleEvent {
   eventType              ScheduleEventType    @default(BLOCK_BOOKING) @map("event_type")
   blocksBooking          Boolean              @default(true) @map("blocks_booking")
   countsTowardHealthRule Boolean              @default(true) @map("counts_toward_health_rule")
-  startTimeUtc           DateTime             @map("start_time_utc") @db.Timestamptz
-  endTimeUtc             DateTime             @map("end_time_utc") @db.Timestamptz
+  startTimeUtc           DateTime             @map("start_time_utc")
+  endTimeUtc             DateTime             @map("end_time_utc")
   externalRefId          String?              @map("external_ref_id")
-  metadata               Json                 @default("{}")
+  metadata               Json?
   status                 ScheduleEventStatus  @default(ACTIVE)
   createdById            String?              @map("created_by_id")
-  createdAt              DateTime             @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt              DateTime             @updatedAt @map("updated_at") @db.Timestamptz
+  createdAt              DateTime             @default(now()) @map("created_at")
+  updatedAt              DateTime             @updatedAt @map("updated_at")
 
   staff User @relation("StaffScheduleEvents", fields: [staffId], references: [id], onDelete: Cascade)
 
   @@index([staffId, startTimeUtc, endTimeUtc])
   @@index([sourceModule, externalRefId])
   @@map("staff_schedule_events")
+}
+
+/// Nhật ký thao tác quản trị hệ thống (SRS v1.1 - User & Directory Management)
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?  @map("actor_id")
+  action     String
+  targetType String   @map("target_type")
+  targetId   String   @map("target_id")
+  details    Json?
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  actor User? @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([targetType, targetId])
+  @@index([createdAt])
+  @@map("audit_logs")
 }

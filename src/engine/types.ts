@@ -55,7 +55,7 @@ export interface ZoomRoomInput {
   meetingId: string;
   passcode: string;
   capacityTier: number;
-  status: "ACTIVE" | "INACTIVE" | "ARCHIVED";
+  status: "ACTIVE" | "ON_LEAVE" | "INACTIVE" | "ARCHIVED";
   bookedRanges: TimeRange[];
 }
 

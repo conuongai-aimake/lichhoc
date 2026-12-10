@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { validateUpfrontBatchBooking } from "@/engine";
 import { acquireDistributedLock, releaseDistributedLock } from "@/lib/lock";
@@ -63,6 +62,13 @@ export async function POST(req: Request) {
 
     if (!enrollment) {
       return NextResponse.json({ error: "Không tìm thấy hồ sơ ghi danh" }, { status: 404 });
+    }
+
+    if (enrollment.student.bookingLocked) {
+      return NextResponse.json(
+        { error: "Tài khoản học viên hiện đang bị khóa quyền đặt lịch. Vui lòng liên hệ CSKH." },
+        { status: 403 }
+      );
     }
 
     // 1. Validate upfront batch booking rules
@@ -212,8 +218,7 @@ export async function POST(req: Request) {
         });
 
         return results;
-      },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
+      }
     );
 
     // 4. Sync Google Calendar events (FR-11)

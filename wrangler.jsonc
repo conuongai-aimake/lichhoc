@@ -9,29 +9,64 @@
     "binding": "ASSETS"
   },
   "observability": {
-    "enabled": true
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
   },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "lichhoc-db-prod",
+      "database_id": "1fdc3d55-d858-462f-8fd8-ee2bd8ce63fb",
+      "migrations_dir": "migrations"
+    }
+  ],
   "env": {
     "dev": {
       "name": "lichhoc-dev",
       "vars": {
         "NEXT_PUBLIC_APP_ENV": "dev",
         "NEXT_PUBLIC_APP_URL": "https://lichhoc-dev.workers.dev"
-      }
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "lichhoc-db-prod",
+          "database_id": "1fdc3d55-d858-462f-8fd8-ee2bd8ce63fb",
+          "migrations_dir": "migrations"
+        }
+      ]
     },
     "test": {
       "name": "lichhoc-test",
       "vars": {
         "NEXT_PUBLIC_APP_ENV": "test",
         "NEXT_PUBLIC_APP_URL": "https://lichhoc-test.workers.dev"
-      }
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "lichhoc-db-prod",
+          "database_id": "1fdc3d55-d858-462f-8fd8-ee2bd8ce63fb",
+          "migrations_dir": "migrations"
+        }
+      ]
     },
     "production": {
       "name": "lichhoc",
       "vars": {
         "NEXT_PUBLIC_APP_ENV": "production",
-        "NEXT_PUBLIC_APP_URL": "https://lichhoc.workers.dev"
-      }
+        "NEXT_PUBLIC_APP_URL": "https://lichhoc.conuongai.workers.dev"
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "lichhoc-db-prod",
+          "database_id": "1fdc3d55-d858-462f-8fd8-ee2bd8ce63fb",
+          "migrations_dir": "migrations"
+        }
+      ]
     }
   }
 }

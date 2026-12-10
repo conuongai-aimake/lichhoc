@@ -6,6 +6,7 @@ import {
   validateUpfrontBatchBooking,
   evaluateDominoReschedule,
   scanOneOnOneAvailability,
+  evaluateOvertimeImpact,
 } from "../index";
 
 const d = (iso: string) => new Date(iso);
@@ -433,5 +434,55 @@ describe("Integrated Availability Matrix Scanner", () => {
     for (const s of slots) {
       expect(s.startUtc.getTime()).toBeGreaterThanOrEqual(d("2026-12-15T08:00:00Z").getTime());
     }
+  });
+});
+
+describe("SRS v1.1 - Overtime & Overlap Alert Engine", () => {
+  it("calculates overtime minutes and triggers Overlap Alert when bleeding into next session", () => {
+    const res = evaluateOvertimeImpact({
+      plannedStartUtc: d("2026-12-15T13:00:00Z"), // 20:00 GMT+7
+      plannedEndUtc: d("2026-12-15T14:00:00Z"),   // 21:00 GMT+7 (60m)
+      actualEndUtc: d("2026-12-15T14:30:00Z"),    // 21:30 GMT+7 (90m -> +30m overtime)
+      otherSameDayShifts: [
+        { startUtc: d("2026-12-15T14:15:00Z"), endUtc: d("2026-12-15T15:15:00Z") },
+      ],
+    });
+
+    expect(res.plannedDurationMinutes).toBe(60);
+    expect(res.actualDurationMinutes).toBe(90);
+    expect(res.overtimeMinutes).toBe(30);
+    expect(res.overlapsNextSession).toBe(true);
+    expect(res.hasOverlapAlert).toBe(true);
+  });
+
+  it("triggers Health Rule Alert when overtime breaks the 90m mandatory rest after 5h streak", () => {
+    const res = evaluateOvertimeImpact({
+      plannedStartUtc: d("2026-12-15T05:00:00Z"),
+      plannedEndUtc: d("2026-12-15T06:00:00Z"),   // 60m
+      actualEndUtc: d("2026-12-15T06:20:00Z"),    // +20m overtime -> gap to 07:30 is only 70m (< 90m)!
+      otherSameDayShifts: [
+        { startUtc: d("2026-12-15T01:00:00Z"), endUtc: d("2026-12-15T05:00:00Z") }, // 240m
+        { startUtc: d("2026-12-15T07:30:00Z"), endUtc: d("2026-12-15T08:30:00Z") }, // 60m -> total 380m > 300m
+      ],
+    });
+
+    expect(res.overtimeMinutes).toBe(20);
+    expect(res.overlapsNextSession).toBe(false);
+    expect(res.violatesHealthRule).toBe(true);
+    expect(res.hasOverlapAlert).toBe(true);
+  });
+
+  it("returns zero overtime and no alert when completed on time", () => {
+    const res = evaluateOvertimeImpact({
+      plannedStartUtc: d("2026-12-15T13:00:00Z"),
+      plannedEndUtc: d("2026-12-15T14:00:00Z"),
+      actualEndUtc: d("2026-12-15T14:00:00Z"),
+      otherSameDayShifts: [
+        { startUtc: d("2026-12-15T14:15:00Z"), endUtc: d("2026-12-15T15:15:00Z") },
+      ],
+    });
+
+    expect(res.overtimeMinutes).toBe(0);
+    expect(res.hasOverlapAlert).toBe(false);
   });
 });

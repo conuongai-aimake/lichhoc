@@ -10,6 +10,9 @@ import {
   Calendar,
   RefreshCw,
   CreditCard,
+  ShoppingBag,
+  ChevronUp,
+  ChevronDown,
 } from "lucide-react";
 
 interface BookedSessionItem {
@@ -68,6 +71,7 @@ export default function StudentBookingPage() {
   const [cartExpiresAt, setCartExpiresAt] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [loadingSlots, setLoadingSlots] = useState(false);
+  const [mobileCartOpen, setMobileCartOpen] = useState(false);
 
   // Interactive Reschedule / Domino state (FR-08, FR-09, FR-10)
   const [rescheduleTarget, setRescheduleTarget] = useState<BookedSessionItem | null>(null);
@@ -293,8 +297,9 @@ export default function StudentBookingPage() {
           Để trải nghiệm luồng Học viên, hãy vào mục <strong>CSKH (Operator)</strong> tạo 1 hồ sơ ghi danh và bấm <strong>Mở trang đặt lịch</strong> (Magic Link).
         </div>
       ) : (
-        <div className="grid gap-6 lg:grid-cols-3">
-          <div className="space-y-3">
+        <div className="grid gap-6 lg:grid-cols-3 pb-24 lg:pb-0">
+          {/* Cột phải trên Desktop (Sticky Schedule Cart), ẩn trong Bottom Drawer trên Mobile */}
+          <div className="hidden lg:block lg:order-2 space-y-3 lg:sticky lg:top-20 lg:self-start">
             <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
               <div className="text-sm font-bold text-slate-900">{enrollment.student.fullName}</div>
               <div className="text-xs text-slate-500">{enrollment.template.name}</div>
@@ -367,7 +372,7 @@ export default function StudentBookingPage() {
             )}
           </div>
 
-          <div className="lg:col-span-2 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="lg:col-span-2 lg:order-1 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
             {enrollment.isInitialBooked ? (
               <div className="space-y-4">
                 <div className="flex items-center gap-2 text-emerald-700 font-bold">
@@ -572,6 +577,60 @@ export default function StudentBookingPage() {
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {/* Mobile Bottom Drawer Giỏ lịch trọn gói (SRS v1.1 Mục 3: Responsive Mobile) */}
+      {enrollment && !enrollment.isInitialBooked && (
+        <div className="lg:hidden fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white shadow-2xl">
+          <button
+            onClick={() => setMobileCartOpen((v) => !v)}
+            className="flex w-full items-center justify-between px-4 py-3 text-left"
+          >
+            <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
+              <ShoppingBag className="h-4 w-4 text-indigo-600" />
+              <span>
+                Giỏ lịch: Đã chọn {selectedCount}/{totalSessions} buổi
+              </span>
+            </div>
+            {mobileCartOpen ? <ChevronDown className="h-5 w-5" /> : <ChevronUp className="h-5 w-5" />}
+          </button>
+
+          {mobileCartOpen && (
+            <div className="max-h-72 overflow-y-auto border-t border-slate-100 px-4 py-3 space-y-2">
+              {enrollment.bookedSessions.map((s) => {
+                const picked = cart[s.sequenceOrder];
+                return (
+                  <button
+                    key={s.id}
+                    onClick={() => {
+                      scanSlots(s.sequenceOrder);
+                      setMobileCartOpen(false);
+                    }}
+                    className="w-full rounded-xl border border-slate-200 p-2.5 text-left text-xs"
+                  >
+                    <div className="font-bold text-slate-900">
+                      Buổi {s.sequenceOrder}: {s.title}
+                    </div>
+                    <div className={picked ? "text-indigo-700 font-semibold" : "text-amber-600"}>
+                      {picked
+                        ? new Date(picked.startUtc).toLocaleString("vi-VN", { timeZone: browserTz })
+                        : "Chạm để chọn khung giờ"}
+                    </div>
+                  </button>
+                );
+              })}
+              <button
+                disabled={!canConfirmAll}
+                onClick={confirmFullBatch}
+                className={`w-full rounded-xl py-3 text-sm font-bold text-white ${
+                  canConfirmAll ? "bg-indigo-600" : "bg-slate-300"
+                }`}
+              >
+                Xác nhận toàn bộ lịch ({selectedCount}/{totalSessions})
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

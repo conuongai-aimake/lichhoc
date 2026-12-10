@@ -6,6 +6,8 @@ out
 .env
 .env.local
 .dev.vars
+*.db
+*.db-journal
 *.tsbuildinfo
 next-env.d.ts
 coverage
