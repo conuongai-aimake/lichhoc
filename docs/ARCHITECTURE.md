@@ -20,6 +20,7 @@ Hệ thống tuân thủ nguyên tắc tách biệt rõ ràng giữa **Edge Secu
  - batch-validator.ts (FR-07)           - google-calendar.ts (2-way Idempotent Sync + Dedup)
  - domino-reschedule.ts (FR-08..10)     - email.ts (Magic Link Email: Resend / Webhook / Gmail)
  - overtime.ts (Overlap Alert)          - session.ts (Multi-Role HMAC-SHA256 Session)
+                                        - reminders.ts (FR-12 30p + 2h Overdue Multi-Channel)
                        │
                        ▼
 [Cloudflare D1 (`lichhoc-db-prod`, UTC ISO-8601) + Freedom Shared Google Calendar]
@@ -36,3 +37,10 @@ Hệ thống tuân thủ nguyên tắc tách biệt rõ ràng giữa **Edge Secu
 - Kiểm tra xung đột nhân sự, sự kiện đa phân hệ (`staff_schedule_events`) và phòng Zoom (±10p) dưới **Distributed Lock** (`acquireDistributedLock`, giải phóng trong `finally`).
 - Ghi nguyên tử bằng **D1 Batch Transaction `prisma.$transaction([...])`** (không dùng interactive transaction callback theo giới hạn của D1).
 - Đồng bộ 2 chiều Google Calendar (**Freedom – Lịch chung**) thực hiện idempotent bằng `deterministicId` (`PUT` cập nhật / `POST` tạo mới) + kéo sự kiện ngoài vào `staff_schedule_events` để khóa khung giờ booking.
+
+## 4. Kênh Nhắc Nhở Đa Tầng (FR-12) & Quá Hạn Xác Nhận 2 Giờ
+- Endpoint `/api/cron/reminders` (`POST`/`GET`, bảo vệ bằng `CRON_SECRET` hoặc phiên `ADMIN`/`OPERATOR`) thực hiện quét dưới Distributed Lock (`cron:reminders:sweep`):
+  1. Tự động chuyển các buổi `PENDING` đã qua `end_time_utc` sang `PENDING_CONFIRMATION`.
+  2. Gửi nhắc lịch trước 30 phút (FR-12) qua **Email (Resend / Webhook)**, **Telegram (Bot API kèm nút inline vào thẳng Zoom / Webhook)** và **Zalo ZNS Webhook** (tuyệt đối không đính kèm `host_key`).
+  3. Gửi nhắc định kỳ mỗi 2 giờ (tối đa 6 lượt / 12 giờ) cho Giảng viên phụ trách khi buổi học còn `PENDING_CONFIRMATION` (SRS v1.1 Rule 4A).
+- Mọi lượt gửi được ghi vào bảng `reminder_logs` (migration `0005_reminder_logs.sql`) với ràng buộc `UNIQUE(booked_session_id, reminder_type, channel, recipient, window_key)` để đảm bảo idempotent tuyệt đối và theo dõi tập trung tại tab **Nhắc lịch (FR-12)** trên `/admin` (qua `/api/reminders` có phân trang).

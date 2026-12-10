@@ -287,6 +287,7 @@ model BookedSession {
   assignments     SessionTaskAssignment[]
   oldLogs         RescheduleLog[]         @relation("OldSessionLog")
   newLogs         RescheduleLog[]         @relation("NewSessionLog")
+  reminderLogs    ReminderLog[]
 
   @@index([enrollmentId, sequenceOrder])
   @@index([startTimeUtc, endTimeUtc])
@@ -381,4 +382,43 @@ model AuditLog {
   @@index([targetType, targetId])
   @@index([createdAt])
   @@map("audit_logs")
+}
+
+enum ReminderType {
+  SESSION_30M_BEFORE
+  PENDING_CONFIRMATION_2H
+}
+
+enum ReminderChannel {
+  EMAIL
+  TELEGRAM
+  ZALO_ZNS
+  WEBHOOK
+}
+
+enum ReminderDeliveryStatus {
+  SENT
+  FAILED
+  SKIPPED
+}
+
+/// Nhật ký gửi nhắc lịch đa tầng (FR-12 trước 30 phút & SRS v1.1 nhắc xác nhận hoàn thành sau 2 giờ)
+model ReminderLog {
+  id              String                 @id @default(cuid())
+  bookedSessionId String                 @map("booked_session_id")
+  reminderType    ReminderType           @map("reminder_type")
+  channel         ReminderChannel
+  recipient       String
+  windowKey       String                 @map("window_key")
+  status          ReminderDeliveryStatus @default(SENT)
+  errorMessage    String?                @map("error_message")
+  payloadSummary  Json?                  @map("payload_summary")
+  sentAtUtc       DateTime               @default(now()) @map("sent_at_utc")
+
+  bookedSession BookedSession @relation(fields: [bookedSessionId], references: [id], onDelete: Cascade)
+
+  @@unique([bookedSessionId, reminderType, channel, recipient, windowKey])
+  @@index([reminderType, sentAtUtc])
+  @@index([bookedSessionId])
+  @@map("reminder_logs")
 }

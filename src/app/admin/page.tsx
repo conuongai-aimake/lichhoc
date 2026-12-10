@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Plus, Video, Layers, Briefcase, Settings2, CalendarDays, Trash2, Users, Pencil } from "lucide-react";
+import { Plus, Video, Layers, Briefcase, Settings2, CalendarDays, Trash2, Users, Pencil, BellRing } from "lucide-react";
 import { AdminUserDirectory } from "@/components/AdminUserDirectory";
+import { AdminRemindersPanel } from "@/components/AdminRemindersPanel";
 
 interface TaskItem {
   id: string;
@@ -56,7 +57,7 @@ interface MasterEventItem {
 }
 
 export default function AdminPage() {
-  const [tab, setTab] = useState<"users" | "tasks" | "zoom" | "templates" | "events">("users");
+  const [tab, setTab] = useState<"users" | "tasks" | "zoom" | "templates" | "events" | "reminders">("users");
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [rooms, setRooms] = useState<ZoomRoom[]>([]);
   const [maxConcurrentZoom, setMaxConcurrentZoom] = useState<number>(5);
@@ -421,6 +422,7 @@ export default function AdminPage() {
             { id: "zoom", label: "Kho One Zoom", icon: Video },
             { id: "templates", label: "Program Templates", icon: Layers },
             { id: "events", label: "Sự kiện định kỳ", icon: CalendarDays },
+            { id: "reminders", label: "Nhắc lịch (FR-12)", icon: BellRing },
           ].map((item) => {
             const Icon = item.icon;
             return (
@@ -448,6 +450,8 @@ export default function AdminPage() {
       )}
 
       {tab === "users" && <AdminUserDirectory tasks={tasks} />}
+
+      {tab === "reminders" && <AdminRemindersPanel />}
 
       {tab === "tasks" && (
         <div className="grid gap-6 lg:grid-cols-3">

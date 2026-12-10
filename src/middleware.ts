@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { SESSION_COOKIE_NAME, userHasAnyRole, userHasRole, verifySessionToken } from "@/lib/session";
 
-const PUBLIC_PATHS = ["/login", "/api/auth/", "/book/", "/api/booking/", "/api/reschedule", "/api/webhooks/"];
+const PUBLIC_PATHS = ["/login", "/api/auth/", "/book/", "/api/booking/", "/api/reschedule", "/api/webhooks/", "/api/cron/"];
 
 function isPublicPath(pathname: string): boolean {
   if (pathname.startsWith("/_next/") || pathname.startsWith("/favicon")) return true;
@@ -61,7 +61,8 @@ export async function middleware(req: NextRequest) {
   if (
     (pathname.startsWith("/api/users") ||
       pathname.startsWith("/api/audit-logs") ||
-      pathname.startsWith("/api/zoom-pool")) &&
+      pathname.startsWith("/api/zoom-pool") ||
+      pathname.startsWith("/api/reminders")) &&
     !userHasAnyRole(user, ["ADMIN", "OPERATOR"])
   ) {
     return NextResponse.json(

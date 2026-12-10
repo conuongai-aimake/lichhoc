@@ -5,6 +5,10 @@
 - **Chuyển cơ sở dữ liệu về thẳng Cloudflare D1** (`@prisma/adapter-d1` + binding `env.DB`, SQLite local cho dev, migration SQL tại `migrations/0001_init_d1.sql`, ghi nhận tại `docs/adr/0002-cloudflare-d1-database.md`).
 - **Bỏ cơ chế auto-complete sau 24 giờ**: Mọi phiên quá giờ kết thúc chuyển sang `PENDING_CONFIRMATION` (Chờ xác nhận) bắt buộc Giảng viên (hoặc Admin xác nhận thay) bấm `[Xác nhận Hoàn thành]`.
 ### Added
+- **Kênh nhắc nhở đa tầng (FR-12) & Nhắc xác nhận hoàn thành quá 2 giờ (SRS v1.1 Rule 4A)**:
+  - Thêm bảng `reminder_logs` (migration `migrations/0005_reminder_logs.sql`) với unique index theo `window_key` đảm bảo gửi idempotent không trùng lặp.
+  - Xây dựng bộ điều phối nhắc lịch `src/lib/reminders.ts` (Email Resend/Webhook, Telegram Bot API kèm nút vào thẳng Zoom/Webhook, Zalo ZNS Webhook) và endpoint cron bảo mật `/api/cron/reminders` (xác thực `CRON_SECRET` hoặc phiên `ADMIN`/`OPERATOR`, khóa đồng thời bằng Distributed Lock).
+  - Thêm API danh sách nhật ký có phân trang `/api/reminders` và tab **Nhắc lịch (FR-12)** trên Cổng Quản trị (`/admin`) kèm nút chạy quét thủ công & thống kê KPI.
 - **Bảo mật Google OAuth + HMAC-SHA256 `HttpOnly` Session + RBAC Edge Middleware (`src/middleware.ts`, `src/lib/session.ts`)**: Chặn tuyệt đối người chưa đăng nhập truy cập trang & API nội bộ (`401`/`/login`); Học viên đăng nhập Google tự mở thẳng lịch `/book/<magicToken>` của chính mình.
 - **Hỗ trợ Đa vai trò (Multi-Role `users.roles`, migration `0004_user_multi_roles.sql`)**: Một tài khoản có thể kiêm nhiệm nhiều vai trò (ví dụ `ADMIN` + `STAFF`).
 - **Hợp nhất quản lý Học viên duy nhất tại Cổng CSKH (`/operator`)** + gửi Email Magic Link tự động ([src/lib/email.ts](file:///f:/VẬN%20HÀNH%20AGENT%20OS/src/lib/email.ts), Resend / Webhook / Gmail fallback).
