@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "hybrid-coaching-orchestrator",
+  "name": "lichhoc",
   "main": ".open-next/worker.js",
   "compatibility_date": "2025-03-01",
   "compatibility_flags": ["nodejs_compat"],
@@ -13,24 +13,24 @@
   },
   "env": {
     "dev": {
-      "name": "hybrid-coaching-orchestrator-dev",
+      "name": "lichhoc-dev",
       "vars": {
         "NEXT_PUBLIC_APP_ENV": "dev",
-        "NEXT_PUBLIC_APP_URL": "https://hybrid-coaching-orchestrator-dev.workers.dev"
+        "NEXT_PUBLIC_APP_URL": "https://lichhoc-dev.workers.dev"
       }
     },
     "test": {
-      "name": "hybrid-coaching-orchestrator-test",
+      "name": "lichhoc-test",
       "vars": {
         "NEXT_PUBLIC_APP_ENV": "test",
-        "NEXT_PUBLIC_APP_URL": "https://hybrid-coaching-orchestrator-test.workers.dev"
+        "NEXT_PUBLIC_APP_URL": "https://lichhoc-test.workers.dev"
       }
     },
     "production": {
-      "name": "hybrid-coaching-orchestrator",
+      "name": "lichhoc",
       "vars": {
         "NEXT_PUBLIC_APP_ENV": "production",
-        "NEXT_PUBLIC_APP_URL": "https://hybrid-coaching-orchestrator.workers.dev"
+        "NEXT_PUBLIC_APP_URL": "https://lichhoc.workers.dev"
       }
     }
   }
