@@ -22,7 +22,7 @@ const NAV_ITEMS = [
 
 export function Navbar() {
   const pathname = usePathname();
-  const appEnv = process.env.NEXT_PUBLIC_APP_ENV ?? "dev";
+  const appEnv = process.env.NEXT_PUBLIC_APP_ENV ?? "";
 
   return (
     <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/90 backdrop-blur">
@@ -34,7 +34,7 @@ export function Navbar() {
           <div>
             <div className="flex items-center gap-2 text-sm font-bold text-slate-900 leading-tight">
               <span>Hybrid Coaching Orchestrator</span>
-              {appEnv !== "production" && (
+              {(appEnv === "dev" || appEnv === "test") && (
                 <span
                   className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
                     appEnv === "test"

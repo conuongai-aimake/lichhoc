@@ -20,6 +20,8 @@
     "deploy:cf:prod": "opennextjs-cloudflare build && opennextjs-cloudflare deploy --env production"
   },
   "dependencies": {
+    "@neondatabase/serverless": "^1.2.2",
+    "@prisma/adapter-neon": "^6.19.3",
     "@prisma/client": "^6.5.0",
     "ioredis": "^5.6.0",
     "lucide-react": "^0.475.0",
