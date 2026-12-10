@@ -104,122 +104,144 @@ export async function POST(req: Request) {
     }
     lockToken = lock.token;
 
-    // 3. Serializable DB Transaction to prevent staff/zoom double booking
-    const updatedSessions = await prisma.$transaction(
-      async (tx) => {
-        const results = [];
-        for (const sel of selections) {
-          const startUtc = new Date(sel.startUtc);
-          const endUtc = new Date(sel.endUtc);
+    // 3. Conflict validation (read-only) + Cloudflare D1 Atomic Batch Transaction (không dùng interactive transaction)
+    for (const sel of selections) {
+      const startUtc = new Date(sel.startUtc);
+      const endUtc = new Date(sel.endUtc);
 
-          // Check staff conflict
-          for (const assign of sel.assignments) {
-            const conflict = await tx.sessionTaskAssignment.findFirst({
-              where: {
-                staffId: assign.staffId,
-                startTimeUtc: { lt: new Date(assign.endUtc) },
-                endTimeUtc: { gt: new Date(assign.startUtc) },
-                bookedSession: { attendanceStatus: { not: "RESCHEDULED" } },
-              },
-            });
-            if (conflict) {
-              throw new Error(
-                `Xung đột lịch nhân sự tại Buổi ${sel.sequenceOrder}. Vui lòng chọn khung giờ khác.`
-              );
-            }
-
-            // Also guard against cross-module blocking events (meetings, ops, sales, leave, etc.)
-            const crossModuleConflict = await tx.staffScheduleEvent.findFirst({
-              where: {
-                staffId: assign.staffId,
-                status: "ACTIVE",
-                blocksBooking: true,
-                startTimeUtc: { lt: new Date(assign.endUtc) },
-                endTimeUtc: { gt: new Date(assign.startUtc) },
-              },
-            });
-            if (crossModuleConflict) {
-              throw new Error(
-                `Nhân sự đã có lịch "${crossModuleConflict.title}" (${crossModuleConflict.sourceModule}) tại Buổi ${sel.sequenceOrder}.`
-              );
-            }
-          }
-
-          // Check Zoom conflict (±10m padding) for ONE_ON_ONE
-          if (sel.zoomId && !sel.masterEventId) {
-            const padStart = new Date(startUtc.getTime() - 10 * 60_000);
-            const padEnd = new Date(endUtc.getTime() + 10 * 60_000);
-            const zoomConflict = await tx.bookedSession.findFirst({
-              where: {
-                zoomId: sel.zoomId,
-                enrollmentId: { not: enrollmentId },
-                attendanceStatus: { not: "RESCHEDULED" },
-                startTimeUtc: { lt: padEnd },
-                endTimeUtc: { gt: padStart },
-              },
-            });
-            if (zoomConflict) {
-              throw new Error(
-                `Phòng One Zoom cho Buổi ${sel.sequenceOrder} vừa được đặt bởi học viên khác.`
-              );
-            }
-          }
-
-          const targetSession = enrollment.bookedSessions.find(
-            (bs) => bs.sequenceOrder === sel.sequenceOrder
+      for (const assign of sel.assignments) {
+        const conflict = await prisma.sessionTaskAssignment.findFirst({
+          where: {
+            staffId: assign.staffId,
+            startTimeUtc: { lt: new Date(assign.endUtc) },
+            endTimeUtc: { gt: new Date(assign.startUtc) },
+            bookedSession: { attendanceStatus: { not: "RESCHEDULED" } },
+          },
+        });
+        if (conflict) {
+          throw new Error(
+            `Xung đột lịch nhân sự tại Buổi ${sel.sequenceOrder}. Vui lòng chọn khung giờ khác.`
           );
-          if (!targetSession) continue;
-
-          await tx.sessionTaskAssignment.deleteMany({
-            where: { bookedSessionId: targetSession.id },
-          });
-
-          const updated = await tx.bookedSession.update({
-            where: { id: targetSession.id },
-            data: {
-              startTimeUtc: startUtc,
-              endTimeUtc: endUtc,
-              zoomId: sel.zoomId ?? null,
-              masterEventId: sel.masterEventId ?? null,
-              assignments: {
-                create: sel.assignments.map((a) => ({
-                  taskId: a.taskId,
-                  staffId: a.staffId,
-                  startTimeUtc: new Date(a.startUtc),
-                  endTimeUtc: new Date(a.endUtc),
-                })),
-              },
-            },
-            include: {
-              zoom: true,
-              assignments: { include: { staff: true, task: true } },
-            },
-          });
-
-          // Mark any freed reschedule_log slot as REALLOCATED if this booking filled it (FR-16)
-          for (const assign of sel.assignments) {
-            await tx.rescheduleLog.updateMany({
-              where: {
-                freedStaffId: assign.staffId,
-                reallocatedStatus: "OPEN",
-                freedStartUtc: { lte: new Date(assign.startUtc) },
-                freedEndUtc: { gte: new Date(assign.endUtc) },
-              },
-              data: { reallocatedStatus: "REALLOCATED" },
-            });
-          }
-
-          results.push(updated);
         }
 
-        await tx.enrollment.update({
-          where: { id: enrollmentId },
-          data: { isInitialBooked: true, status: "ACTIVE" },
+        const crossModuleConflict = await prisma.staffScheduleEvent.findFirst({
+          where: {
+            staffId: assign.staffId,
+            status: "ACTIVE",
+            blocksBooking: true,
+            startTimeUtc: { lt: new Date(assign.endUtc) },
+            endTimeUtc: { gt: new Date(assign.startUtc) },
+          },
         });
-
-        return results;
+        if (crossModuleConflict) {
+          throw new Error(
+            `Nhân sự đã có lịch "${crossModuleConflict.title}" (${crossModuleConflict.sourceModule}) tại Buổi ${sel.sequenceOrder}.`
+          );
+        }
       }
+
+      if (sel.zoomId && !sel.masterEventId) {
+        const padStart = new Date(startUtc.getTime() - 10 * 60_000);
+        const padEnd = new Date(endUtc.getTime() + 10 * 60_000);
+        const zoomConflict = await prisma.bookedSession.findFirst({
+          where: {
+            zoomId: sel.zoomId,
+            enrollmentId: { not: enrollmentId },
+            attendanceStatus: { not: "RESCHEDULED" },
+            startTimeUtc: { lt: padEnd },
+            endTimeUtc: { gt: padStart },
+          },
+        });
+        if (zoomConflict) {
+          throw new Error(
+            `Phòng One Zoom cho Buổi ${sel.sequenceOrder} vừa được đặt bởi học viên khác.`
+          );
+        }
+      }
+    }
+
+    // Build flat operations for D1 atomic batch transaction (prisma.$transaction([...]))
+    const batchOps = [];
+    const updatedSessionIds: string[] = [];
+
+    for (const sel of selections) {
+      const targetSession = enrollment.bookedSessions.find(
+        (bs) => bs.sequenceOrder === sel.sequenceOrder
+      );
+      if (!targetSession) continue;
+
+      const startUtc = new Date(sel.startUtc);
+      const endUtc = new Date(sel.endUtc);
+      const plannedDurationMinutes = Math.max(
+        0,
+        Math.round((endUtc.getTime() - startUtc.getTime()) / 60_000)
+      );
+
+      updatedSessionIds.push(targetSession.id);
+
+      batchOps.push(
+        prisma.sessionTaskAssignment.deleteMany({
+          where: { bookedSessionId: targetSession.id },
+        })
+      );
+
+      batchOps.push(
+        prisma.bookedSession.update({
+          where: { id: targetSession.id },
+          data: {
+            startTimeUtc: startUtc,
+            endTimeUtc: endUtc,
+            plannedDurationMinutes,
+            zoomId: sel.zoomId ?? null,
+            masterEventId: sel.masterEventId ?? null,
+          },
+        })
+      );
+
+      for (const a of sel.assignments) {
+        batchOps.push(
+          prisma.sessionTaskAssignment.create({
+            data: {
+              bookedSessionId: targetSession.id,
+              taskId: a.taskId,
+              staffId: a.staffId,
+              startTimeUtc: new Date(a.startUtc),
+              endTimeUtc: new Date(a.endUtc),
+            },
+          })
+        );
+
+        batchOps.push(
+          prisma.rescheduleLog.updateMany({
+            where: {
+              freedStaffId: a.staffId,
+              reallocatedStatus: "OPEN",
+              freedStartUtc: { lte: new Date(a.startUtc) },
+              freedEndUtc: { gte: new Date(a.endUtc) },
+            },
+            data: { reallocatedStatus: "REALLOCATED" },
+          })
+        );
+      }
+    }
+
+    batchOps.push(
+      prisma.enrollment.update({
+        where: { id: enrollmentId },
+        data: { isInitialBooked: true, status: "ACTIVE" },
+      })
     );
+
+    await prisma.$transaction(batchOps);
+
+    const updatedSessions = await prisma.bookedSession.findMany({
+      where: { id: { in: updatedSessionIds } },
+      include: {
+        zoom: true,
+        assignments: { include: { staff: true, task: true } },
+      },
+      orderBy: { sequenceOrder: "asc" },
+    });
 
     // 4. Sync Google Calendar events (FR-11)
     const calendarPreviews = [];

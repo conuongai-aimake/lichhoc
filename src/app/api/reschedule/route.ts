@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
+import crypto from "crypto";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { evaluateDominoReschedule } from "@/engine";
+import { acquireDistributedLock, releaseDistributedLock } from "@/lib/lock";
 
 const rescheduleSchema = z.object({
   enrollmentId: z.string().min(1),
@@ -98,41 +100,55 @@ export async function POST(req: Request) {
       );
     }
 
-    // Commit reschedule in Serializable transaction & record reschedule_logs
-    await prisma.$transaction(
-      async (tx) => {
-        const affectedSessions = activeSessions.filter((s) =>
-          evaluation.affectedSequenceOrders.includes(s.sequenceOrder)
-        );
+    // Commit reschedule using Distributed Lock + Cloudflare D1 Atomic Batch Transaction (prisma.$transaction([...]))
+    const lockKey = `reschedule:${enrollment.id}`;
+    const lock = await acquireDistributedLock(lockKey, 20);
+    if (!lock.acquired) {
+      return NextResponse.json(
+        { error: "Hệ thống đang xử lý yêu cầu dời lịch khác. Vui lòng thử lại sau vài giây." },
+        { status: 409 }
+      );
+    }
 
-        for (const oldSess of affectedSessions) {
-          const isTarget = oldSess.id === input.targetSessionId;
-          const nextSlot = isTarget
-            ? {
-                startUtc: new Date(input.proposedStartUtc),
-                endUtc: new Date(input.proposedEndUtc),
-                zoomId: input.proposedZoomId ?? oldSess.zoomId,
-              }
-            : (() => {
-                const found = input.subsequentProposedSlots!.find(
-                  (p) => p.sequenceOrder === oldSess.sequenceOrder
-                )!;
-                return {
-                  startUtc: new Date(found.startUtc),
-                  endUtc: new Date(found.endUtc),
-                  zoomId: found.zoomId ?? oldSess.zoomId,
-                };
-              })();
+    try {
+      const affectedSessions = activeSessions.filter((s) =>
+        evaluation.affectedSequenceOrders.includes(s.sequenceOrder)
+      );
 
-          // Mark old session RESCHEDULED
-          await tx.bookedSession.update({
+      const batchOps = [];
+
+      for (const oldSess of affectedSessions) {
+        const isTarget = oldSess.id === input.targetSessionId;
+        const nextSlot = isTarget
+          ? {
+              startUtc: new Date(input.proposedStartUtc),
+              endUtc: new Date(input.proposedEndUtc),
+              zoomId: input.proposedZoomId ?? oldSess.zoomId,
+            }
+          : (() => {
+              const found = input.subsequentProposedSlots!.find(
+                (p) => p.sequenceOrder === oldSess.sequenceOrder
+              )!;
+              return {
+                startUtc: new Date(found.startUtc),
+                endUtc: new Date(found.endUtc),
+                zoomId: found.zoomId ?? oldSess.zoomId,
+              };
+            })();
+
+        const newSessionId = `rs_${crypto.randomBytes(10).toString("hex")}`;
+
+        batchOps.push(
+          prisma.bookedSession.update({
             where: { id: oldSess.id },
             data: { attendanceStatus: "RESCHEDULED" },
-          });
+          })
+        );
 
-          // Create new session linked via rescheduledFromId
-          const newSess = await tx.bookedSession.create({
+        batchOps.push(
+          prisma.bookedSession.create({
             data: {
+              id: newSessionId,
               enrollmentId: enrollment.id,
               sequenceOrder: oldSess.sequenceOrder,
               title: oldSess.title,
@@ -143,15 +159,16 @@ export async function POST(req: Request) {
               attendanceStatus: "PENDING",
               rescheduledFromId: oldSess.id,
             },
-          });
+          })
+        );
 
-          // Log freed staff slot for FR-16 reporting
-          await tx.rescheduleLog.create({
+        batchOps.push(
+          prisma.rescheduleLog.create({
             data: {
               enrollmentId: enrollment.id,
               actorId: input.actorId,
               oldSessionId: oldSess.id,
-              newSessionId: newSess.id,
+              newSessionId,
               freedStartUtc: oldSess.startTimeUtc!,
               freedEndUtc: oldSess.endTimeUtc!,
               freedStaffId: oldSess.assignments[0]?.staffId ?? null,
@@ -159,19 +176,25 @@ export async function POST(req: Request) {
               feeAmount: isTarget ? evaluation.feeAmount : 0,
               reallocatedStatus: "OPEN",
             },
-          });
-        }
+          })
+        );
+      }
 
-        // Increment reschedule_used_count by 1 (Domino chain counts as 1 reschedule per FR-10)
-        await tx.enrollment.update({
+      // Increment reschedule_used_count by 1 (Domino chain counts as 1 reschedule per FR-10)
+      batchOps.push(
+        prisma.enrollment.update({
           where: { id: enrollment.id },
           data: {
             rescheduleUsedCount: { increment: 1 },
-            paidRescheduleApproved: false, // consume approval token if used
+            paidRescheduleApproved: false,
           },
-        });
-      }
-    );
+        })
+      );
+
+      await prisma.$transaction(batchOps);
+    } finally {
+      await releaseDistributedLock(lockKey, lock.token);
+    }
 
     return NextResponse.json({
       rescheduled: true,
