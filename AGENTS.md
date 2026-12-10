@@ -53,7 +53,7 @@ commands:
 - Database chính thức là **Cloudflare D1** (`@prisma/adapter-d1`, binding `env.DB` trong `wrangler.jsonc`); ở máy local dùng SQLite (`file:./dev.db`). Migration SQL đặt tại `migrations/0001_init_d1.sql`.
 - Toàn bộ timestamp lưu chuẩn UTC; phân hệ Báo cáo cố định hiển thị & xuất CSV theo `Asia/Ho_Chi_Minh` (GMT+7).
 - `host_key` phòng One Zoom và `google_refresh_token` luôn mã hóa AES-256-GCM; chỉ giải mã `host_key` cho đúng giảng viên phụ trách buổi học.
-- Môi trường deploy chia 3 nhánh: `dev` (`lichhoc-dev`), `test` (`lichhoc-test`), `main` (`lichhoc`).
+- Môi trường deploy chia 3 nhánh: `dev` (`lichhoc` — `https://lichhoc.agentisos.workers.dev`, DB `lichhoc-db-prod`), `test` (`hoctap-test`), `main` (`hoctap` — `https://hoctap.agentisos.workers.dev`, DB Production sạch `hoctap-db-prod`, admin chính `freedombuildersglobal@gmail.com`).
 - Phiên học **không tự hoàn thành sau 24h**: bắt buộc xác nhận hoàn thành thủ công + ghi nhận Overtime (`evaluateOvertimeImpact`).
 
 ---

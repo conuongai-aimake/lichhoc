@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 ### Changed
+- **Tách môi trường Production sạch trên `https://hoctap.agentisos.workers.dev`**:
+  - Đổi Cloudflare `workers.dev` subdomain sang `agentisos.workers.dev`.
+  - Tạo D1 Production sạch riêng `hoctap-db-prod` (`42b1e65c-bb37-4e64-b287-9e470254900e`) cho Worker `hoctap` (`main`), tách biệt hoàn toàn với môi trường `dev` (`https://lichhoc.agentisos.workers.dev`, `lichhoc-db-prod`).
+  - Bổ sung `freedombuildersglobal@gmail.com` làm Bootstrap Admin & địa chỉ gửi email mặc định (`EMAIL_FROM`) cho môi trường Production.
 - **Siết bảo mật Cổng Giảng viên (`/trainer`) & đồng bộ xóa lịch học viên với Magic Link**:
   - Chỉ `ADMIN` mới được xem/chọn tất cả nhân sự tại `/trainer` và các API `/api/staff`, `/api/trainer/schedule`, `/api/staff/events`; tài khoản `STAFF` không có quyền `ADMIN` chỉ thấy duy nhất lịch, Host Key và sự kiện của chính mình (`403` nếu gọi sang nhân sự khác).
   - `DELETE /api/booked-sessions/[id]` chặn tuyệt đối việc xóa buổi học đã tham gia/điểm danh (`COMPLETED` / `NO_SHOW`); khi xóa buổi chưa tham gia, đưa buổi về trạng thái chưa chọn khung giờ (`startTimeUtc = null`), đặt lại `enrollment.isInitialBooked = false` và tự phục hồi buổi thiếu trên `/api/booking/magic/[magicToken]` (`Cache-Control: no-store`) để Magic Link cập nhật ngay lập tức.

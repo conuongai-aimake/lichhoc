@@ -61,6 +61,7 @@ export function userHasAnyRole(
 }
 
 const BOOTSTRAP_ADMIN_EMAILS = new Set([
+  "freedombuildersglobal@gmail.com",
   "conuongai@gmail.com",
   "admin@coaching.vn",
 ]);

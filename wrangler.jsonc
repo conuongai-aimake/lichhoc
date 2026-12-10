@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "lichhoc",
+  "name": "hoctap",
   "main": ".open-next/worker.js",
   "compatibility_date": "2025-03-01",
   "compatibility_flags": ["nodejs_compat"],
@@ -17,17 +17,19 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "lichhoc-db-prod",
-      "database_id": "1fdc3d55-d858-462f-8fd8-ee2bd8ce63fb",
+      "database_name": "hoctap-db-prod",
+      "database_id": "42b1e65c-bb37-4e64-b287-9e470254900e",
       "migrations_dir": "migrations"
     }
   ],
   "env": {
     "dev": {
-      "name": "lichhoc-dev",
+      "name": "lichhoc",
       "vars": {
         "NEXT_PUBLIC_APP_ENV": "dev",
-        "NEXT_PUBLIC_APP_URL": "https://lichhoc-dev.workers.dev"
+        "NEXT_PUBLIC_APP_URL": "https://lichhoc.agentisos.workers.dev",
+        "GOOGLE_SHARED_CALENDAR_ID": "e3eea5b05b7f30b651f49c0c267326835bb5cec841429d24bfd1b4562483d882@group.calendar.google.com",
+        "GOOGLE_SHARED_CALENDAR_NAME": "Freedom – Lịch chung"
       },
       "d1_databases": [
         {
@@ -39,10 +41,10 @@
       ]
     },
     "test": {
-      "name": "lichhoc-test",
+      "name": "hoctap-test",
       "vars": {
         "NEXT_PUBLIC_APP_ENV": "test",
-        "NEXT_PUBLIC_APP_URL": "https://lichhoc-test.workers.dev"
+        "NEXT_PUBLIC_APP_URL": "https://hoctap-test.agentisos.workers.dev"
       },
       "d1_databases": [
         {
@@ -54,18 +56,19 @@
       ]
     },
     "production": {
-      "name": "lichhoc",
+      "name": "hoctap",
       "vars": {
         "NEXT_PUBLIC_APP_ENV": "production",
-        "NEXT_PUBLIC_APP_URL": "https://lichhoc.conuongai.workers.dev",
+        "NEXT_PUBLIC_APP_URL": "https://hoctap.agentisos.workers.dev",
+        "EMAIL_FROM": "Học tập AgentisOS <freedombuildersglobal@gmail.com>",
         "GOOGLE_SHARED_CALENDAR_ID": "e3eea5b05b7f30b651f49c0c267326835bb5cec841429d24bfd1b4562483d882@group.calendar.google.com",
         "GOOGLE_SHARED_CALENDAR_NAME": "Freedom – Lịch chung"
       },
       "d1_databases": [
         {
           "binding": "DB",
-          "database_name": "lichhoc-db-prod",
-          "database_id": "1fdc3d55-d858-462f-8fd8-ee2bd8ce63fb",
+          "database_name": "hoctap-db-prod",
+          "database_id": "42b1e65c-bb37-4e64-b287-9e470254900e",
           "migrations_dir": "migrations"
         }
       ]
