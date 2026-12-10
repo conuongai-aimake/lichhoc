@@ -13,6 +13,7 @@ import {
   AlertTriangle,
   X,
 } from "lucide-react";
+import { SharedCalendarBanner } from "@/components/SharedCalendarBanner";
 
 type ViewMode = "table" | "weekly" | "monthly";
 type ReportType = "staff-hours" | "student-progress" | "reschedule-gaps";
@@ -190,7 +191,9 @@ export default function ReportsPage() {
       </div>
 
       {viewMode !== "table" && (
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
+        <>
+          <SharedCalendarBanner />
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
           <div className="flex flex-wrap items-center gap-2.5 text-xs">
             <select
               value={filterStaffId}
@@ -244,7 +247,8 @@ export default function ReportsPage() {
               <span className="h-3 w-3 rounded bg-slate-300 border border-slate-500" /> Giờ nghỉ bắt buộc 1,5h
             </span>
           </div>
-        </div>
+          </div>
+        </>
       )}
 
       {viewMode === "weekly" && (

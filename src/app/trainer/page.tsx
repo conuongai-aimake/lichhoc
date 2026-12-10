@@ -14,6 +14,7 @@ import {
   AlertTriangle,
   Clock,
 } from "lucide-react";
+import { SharedCalendarBanner } from "@/components/SharedCalendarBanner";
 
 interface StaffUser {
   id: string;
@@ -229,6 +230,8 @@ export default function TrainerPage() {
           {message}
         </div>
       )}
+
+      <SharedCalendarBanner />
 
       {overlapAlerts.length > 0 && (
         <div className="rounded-2xl border-2 border-rose-500 bg-rose-50 p-4 text-xs text-rose-900 space-y-1">

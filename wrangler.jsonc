@@ -57,7 +57,9 @@
       "name": "lichhoc",
       "vars": {
         "NEXT_PUBLIC_APP_ENV": "production",
-        "NEXT_PUBLIC_APP_URL": "https://lichhoc.conuongai.workers.dev"
+        "NEXT_PUBLIC_APP_URL": "https://lichhoc.conuongai.workers.dev",
+        "GOOGLE_SHARED_CALENDAR_ID": "e3eea5b05b7f30b651f49c0c267326835bb5cec841429d24bfd1b4562483d882@group.calendar.google.com",
+        "GOOGLE_SHARED_CALENDAR_NAME": "Freedom – Lịch chung"
       },
       "d1_databases": [
         {

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { apiErrorResponse, parsePagination } from "@/lib/api-error";
+import { syncWorkEventToSharedCalendar } from "@/lib/google-calendar";
 
 const createEventSchema = z
   .object({
@@ -115,7 +116,33 @@ export async function POST(req: Request) {
       },
     });
 
-    return NextResponse.json({ event }, { status: 201 });
+    // Đồng bộ công việc / lịch sự kiện mới lên Lịch chung "Freedom – Lịch chung" (kèm nhắc 30p & 10p)
+    const sharedCal = await syncWorkEventToSharedCalendar({
+      title: `${event.title} — ${event.staff.fullName}`,
+      category: "STAFF_WORK",
+      startTimeUtc: event.startTimeUtc,
+      endTimeUtc: event.endTimeUtc,
+      attendeeEmails: [event.staff.email],
+      descriptionLines: [
+        `Phân hệ nguồn: ${event.sourceModule}`,
+        `Nhân sự: ${event.staff.fullName} (${event.staff.email})`,
+        event.externalRefId ? `Mã liên kết: ${event.externalRefId}` : "Không có mã liên kết ngoài",
+        event.description || "Công việc/sự kiện nhân sự",
+      ],
+    });
+
+    await prisma.staffScheduleEvent.update({
+      where: { id: event.id },
+      data: {
+        metadata: {
+          ...((event.metadata as Record<string, unknown>) ?? {}),
+          sharedCalendarEventId: sharedCal.eventId,
+          sharedCalendarSynced: sharedCal.synced,
+        } as Prisma.InputJsonValue,
+      },
+    });
+
+    return NextResponse.json({ event, sharedCalendar: sharedCal }, { status: 201 });
   } catch (error) {
     return NextResponse.json(
       { error: "Không thể tạo lịch sự kiện nhân sự", detail: String(error) },

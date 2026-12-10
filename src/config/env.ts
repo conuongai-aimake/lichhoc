@@ -14,6 +14,13 @@ const envSchema = z.object({
   GOOGLE_CLIENT_ID: z.string().optional().default(""),
   GOOGLE_CLIENT_SECRET: z.string().optional().default(""),
   GOOGLE_WEBHOOK_SECRET: z.string().optional().default(""),
+  GOOGLE_SHARED_CALENDAR_ID: z
+    .string()
+    .optional()
+    .default("e3eea5b05b7f30b651f49c0c267326835bb5cec841429d24bfd1b4562483d882@group.calendar.google.com"),
+  GOOGLE_SHARED_CALENDAR_NAME: z.string().optional().default("Freedom – Lịch chung"),
+  GOOGLE_SHARED_CALENDAR_REFRESH_TOKEN: z.string().optional().default(""),
+  GOOGLE_SERVICE_ACCOUNT_JSON: z.string().optional().default(""),
   REMINDER_EMAIL_WEBHOOK_URL: z.string().optional().default(""),
   REMINDER_ZALO_ZNS_WEBHOOK_URL: z.string().optional().default(""),
   REMINDER_TELEGRAM_WEBHOOK_URL: z.string().optional().default(""),

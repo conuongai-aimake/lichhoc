@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
+import { cancelSharedCalendarEvent } from "@/lib/google-calendar";
 
 const patchEventSchema = z.object({
   title: z.string().min(2).optional(),
@@ -52,10 +53,14 @@ export async function DELETE(
 ) {
   try {
     const { id } = await context.params;
-    await prisma.staffScheduleEvent.update({
+    const updated = await prisma.staffScheduleEvent.update({
       where: { id },
       data: { status: "CANCELLED" },
     });
+    const meta = (updated.metadata as Record<string, unknown> | null) ?? {};
+    if (typeof meta.sharedCalendarEventId === "string") {
+      await cancelSharedCalendarEvent(meta.sharedCalendarEventId);
+    }
     return NextResponse.json({ cancelled: true, id });
   } catch (error) {
     return NextResponse.json(

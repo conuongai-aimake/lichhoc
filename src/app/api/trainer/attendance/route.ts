@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import { evaluateOvertimeImpact } from "@/engine";
 import { apiErrorResponse } from "@/lib/api-error";
 import { VIETNAM_TIMEZONE } from "@/lib/timezone";
+import { syncWorkEventToSharedCalendar } from "@/lib/google-calendar";
 
 const confirmCompletionSchema = z.object({
   bookedSessionId: z.string().min(1),
@@ -166,6 +167,17 @@ export async function POST(req: Request) {
           targetId: session.id,
           details: { status, overtimeMinutes, overtimeOverlapAlert, alertMessages },
         },
+      });
+    }
+
+    if (overtimeOverlapAlert) {
+      await syncWorkEventToSharedCalendar({
+        title: `${existing.title} (+${overtimeMinutes}p Overtime)`,
+        category: "OVERTIME_ALERT",
+        startTimeUtc: plannedEnd,
+        endTimeUtc: actualEnd.getTime() > plannedEnd.getTime() ? actualEnd : new Date(plannedEnd.getTime() + 15 * 60_000),
+        descriptionLines: alertMessages,
+        remindersMinutes: [0, 5],
       });
     }
 

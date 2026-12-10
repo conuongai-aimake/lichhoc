@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
+import { syncWorkEventToSharedCalendar } from "@/lib/google-calendar";
 
 const createMasterEventSchema = z.object({
   title: z.string().min(2),
@@ -52,8 +53,23 @@ export async function POST(req: Request) {
         startTimeUtc: new Date(parsed.data.startTimeUtc),
         endTimeUtc: new Date(parsed.data.endTimeUtc),
       },
+      include: { zoom: { select: { meetingUrl: true, passcode: true } } },
     });
-    return NextResponse.json({ event }, { status: 201 });
+
+    const sharedCalendar = await syncWorkEventToSharedCalendar({
+      title: event.title,
+      category: event.eventType === "COHORT_EVENT" ? "COHORT_EVENT" : "GROUP_COACHING",
+      startTimeUtc: event.startTimeUtc,
+      endTimeUtc: event.endTimeUtc,
+      location: event.zoom?.meetingUrl,
+      descriptionLines: [
+        `Loại sự kiện: ${event.eventType}`,
+        `Gói được tham gia: ${parsed.data.allowedTiers.join(", ")}`,
+        `Link One Zoom: ${event.zoom?.meetingUrl ?? "Chưa gán"} | Passcode: ${event.zoom?.passcode ?? "—"}`,
+      ],
+    });
+
+    return NextResponse.json({ event, sharedCalendar }, { status: 201 });
   } catch (error) {
     return NextResponse.json(
       { error: "Không thể tạo sự kiện", detail: String(error) },
