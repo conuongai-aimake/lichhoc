@@ -15,6 +15,11 @@ import {
   Clock,
 } from "lucide-react";
 import { SharedCalendarBanner } from "@/components/SharedCalendarBanner";
+import {
+  StaffWorkingHoursEditor,
+  type RestBlockItem,
+  type WeeklyWorkingHoursMap,
+} from "@/components/StaffWorkingHoursEditor";
 
 interface StaffUser {
   id: string;
@@ -22,7 +27,8 @@ interface StaffUser {
   email: string;
   staffProfile?: {
     calendarSyncChannelId?: string | null;
-    mandatoryRestBlocks?: Array<{ dayOfWeek: number; start: string; end: string; reason?: string }>;
+    weeklyWorkingHours?: WeeklyWorkingHoursMap | null;
+    mandatoryRestBlocks?: RestBlockItem[];
   } | null;
 }
 
@@ -70,7 +76,7 @@ const SOURCE_MODULE_LABELS: Record<string, string> = {
 export default function TrainerPage() {
   const [staffList, setStaffList] = useState<StaffUser[]>([]);
   const [selectedStaffId, setSelectedStaffId] = useState("");
-  const [activeTab, setActiveTab] = useState<"coaching" | "other-events">("coaching");
+  const [activeTab, setActiveTab] = useState<"coaching" | "other-events" | "working-hours">("coaching");
   const [schedule, setSchedule] = useState<TrainerSession[]>([]);
   const [otherEvents, setOtherEvents] = useState<StaffOtherEvent[]>([]);
   const [revealedHostKeys, setRevealedHostKeys] = useState<Record<string, boolean>>({});
@@ -88,16 +94,17 @@ export default function TrainerPage() {
   const [evtCountsHealth, setEvtCountsHealth] = useState(true);
   const [evtRefId, setEvtRefId] = useState("");
 
+  async function refreshStaffList() {
+    const data = await fetch("/api/staff").then((r) => r.json());
+    if (data.staff) {
+      setStaffList(data.staff);
+      if (!selectedStaffId && data.staff[0]) setSelectedStaffId(data.staff[0].id);
+    }
+  }
+
   useEffect(() => {
-    fetch("/api/staff")
-      .then((r) => r.json())
-      .then((data) => {
-        if (data.staff) {
-          setStaffList(data.staff);
-          if (data.staff[0]) setSelectedStaffId(data.staff[0].id);
-        }
-      })
-      .catch(() => setMessage("Chưa kết nối cơ sở dữ liệu."));
+    refreshStaffList().catch(() => setMessage("Chưa kết nối cơ sở dữ liệu."));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   async function loadStaffSchedules(staffId: string) {
@@ -308,7 +315,7 @@ export default function TrainerPage() {
             </div>
           </div>
 
-          <div className="flex rounded-xl border border-slate-200 bg-slate-50 p-1">
+          <div className="flex flex-wrap rounded-xl border border-slate-200 bg-slate-50 p-1">
             <button
               onClick={() => setActiveTab("coaching")}
               className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
@@ -329,11 +336,29 @@ export default function TrainerPage() {
             >
               Lịch phân hệ khác ({otherEvents.length})
             </button>
+            <button
+              onClick={() => setActiveTab("working-hours")}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                activeTab === "working-hours"
+                  ? "bg-indigo-600 text-white"
+                  : "text-slate-600 hover:bg-white"
+              }`}
+            >
+              Giờ làm &amp; Nghỉ mặc định
+            </button>
           </div>
         </div>
       )}
 
-      {activeTab === "coaching" ? (
+      {activeTab === "working-hours" && currentStaff ? (
+        <StaffWorkingHoursEditor
+          staffId={currentStaff.id}
+          staffName={currentStaff.fullName}
+          initialWorkingHours={currentStaff.staffProfile?.weeklyWorkingHours}
+          initialRestBlocks={currentStaff.staffProfile?.mandatoryRestBlocks}
+          onSaved={() => void refreshStaffList()}
+        />
+      ) : activeTab === "coaching" ? (
         <div className="space-y-3">
           <h2 className="font-bold text-slate-900">Lịch Coaching được phân công ({schedule.length})</h2>
           {schedule.length === 0 ? (

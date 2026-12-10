@@ -7,6 +7,11 @@
 - **Chuyển cơ sở dữ liệu về thẳng Cloudflare D1** (`@prisma/adapter-d1` + binding `env.DB`, SQLite local cho dev, migration SQL tại `migrations/0001_init_d1.sql`, ghi nhận tại `docs/adr/0002-cloudflare-d1-database.md`).
 - **Bỏ cơ chế auto-complete sau 24 giờ**: Mọi phiên quá giờ kết thúc chuyển sang `PENDING_CONFIRMATION` (Chờ xác nhận) bắt buộc Giảng viên (hoặc Admin xác nhận thay) bấm `[Xác nhận Hoàn thành]`.
 ### Added
+- **Thiết lập Khung giờ Làm việc & Không làm việc / Giờ nghỉ bắt buộc mặc định của Giảng viên (FR-02)**:
+  - Tạo API `PUT /api/staff/working-hours` (cho phép Giảng viên tự cấu hình hoặc Admin/Operator cấu hình hộ, ghi `AuditLog`) và component [StaffWorkingHoursEditor.tsx](file:///f:/V%E1%BA%ACN%20H%C3%80NH%20AGENT%20OS/src/components/StaffWorkingHoursEditor.tsx) gắn ở cả `/trainer` (tab **Giờ làm & Nghỉ mặc định**) lẫn `/admin` (form **Sửa nhân sự**).
+- **Chuyển tuần / chuyển tháng & Sửa lọc Giảng viên trên Lịch dạng lưới (`/reports`)**:
+  - Sửa `GET /api/reports/calendar`: khử trùng lặp `staffIds` khi 1 buổi có nhiều đầu việc cùng 1 GV, bổ sung đầy đủ `staff_schedule_events` (lịch bận khác / Google Calendar) và `staffNames` của `MasterEvent`.
+  - Bổ sung thanh chuyển **← Tuần trước / Tuần sau →** và **← Tháng trước / Tháng sau →** trên `/reports`.
 - **Phân loại danh mục Đầu việc (`task_library.category`, migration `0006_task_category.sql`) & Nâng cấp Quản trị Tìm kiếm / Lọc nhanh / Phân trang**:
   - Thêm cột `category` cho Kho đầu việc (hỗ trợ gợi ý nhanh hoặc nhập danh mục mới khi thêm/sửa).
   - Thêm bộ chọn nhiều có tìm kiếm & lọc danh mục ([SearchableCheckList.tsx](file:///f:/V%E1%BA%ACN%20H%C3%80NH%20AGENT%20OS/src/components/SearchableCheckList.tsx)) cho mọi form gán Đầu việc / Giảng viên (Nhân sự, Program Templates, Sự kiện định kỳ).

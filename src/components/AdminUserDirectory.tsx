@@ -15,6 +15,11 @@ import {
   Search,
 } from "lucide-react";
 import { SearchableCheckList } from "@/components/SearchableCheckList";
+import {
+  StaffWorkingHoursEditor,
+  type RestBlockItem,
+  type WeeklyWorkingHoursMap,
+} from "@/components/StaffWorkingHoursEditor";
 
 interface DirectoryUser {
   id: string;
@@ -31,6 +36,8 @@ interface DirectoryUser {
     capableTaskIds?: string[];
     weeklyHoursQuota?: number;
     calendarConnectionStatus?: string;
+    weeklyWorkingHours?: WeeklyWorkingHoursMap | null;
+    mandatoryRestBlocks?: RestBlockItem[] | null;
   } | null;
   enrollments: Array<{
     id: string;
@@ -775,22 +782,31 @@ export function AdminUserDirectory({
                       </div>
 
                       {editUserForm.roles.includes("STAFF") && (
-                        <SearchableCheckList
-                          title="Đầu việc đảm nhận (capable_task_ids)"
-                          placeholder="Tìm đầu việc để gán/gỡ cho nhân sự..."
-                          options={taskOptions}
-                          selectedIds={editUserForm.capableTaskIds}
-                          showCategoryFilter
-                          maxHeightClass="max-h-44"
-                          onToggle={(tid) =>
-                            setEditUserForm((prev) => ({
-                              ...prev,
-                              capableTaskIds: prev.capableTaskIds.includes(tid)
-                                ? prev.capableTaskIds.filter((x) => x !== tid)
-                                : [...prev.capableTaskIds, tid],
-                            }))
-                          }
-                        />
+                        <>
+                          <SearchableCheckList
+                            title="Đầu việc đảm nhận (capable_task_ids)"
+                            placeholder="Tìm đầu việc để gán/gỡ cho nhân sự..."
+                            options={taskOptions}
+                            selectedIds={editUserForm.capableTaskIds}
+                            showCategoryFilter
+                            maxHeightClass="max-h-44"
+                            onToggle={(tid) =>
+                              setEditUserForm((prev) => ({
+                                ...prev,
+                                capableTaskIds: prev.capableTaskIds.includes(tid)
+                                  ? prev.capableTaskIds.filter((x) => x !== tid)
+                                  : [...prev.capableTaskIds, tid],
+                              }))
+                            }
+                          />
+                          <StaffWorkingHoursEditor
+                            staffId={u.id}
+                            staffName={u.fullName}
+                            initialWorkingHours={u.staffProfile?.weeklyWorkingHours}
+                            initialRestBlocks={u.staffProfile?.mandatoryRestBlocks}
+                            onSaved={() => void loadDirectory()}
+                          />
+                        </>
                       )}
 
                       <div className="flex items-center gap-2 pt-1">

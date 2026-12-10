@@ -86,25 +86,38 @@ export default function ReportsPage() {
   const [filterZoomTier, setFilterZoomTier] = useState("");
   const [selectedDayKey, setSelectedDayKey] = useState<string | null>(null);
   const [mobileDayIdx, setMobileDayIdx] = useState(0);
+  const [weekOffset, setWeekOffset] = useState(0);
+  const [monthOffset, setMonthOffset] = useState(0);
 
   const weekDays = useMemo(() => {
-    const monday = getMondayGmt7(new Date());
+    const baseMonday = getMondayGmt7(new Date());
+    const monday = new Date(baseMonday.getTime() + weekOffset * 7 * 86_400_000);
     return Array.from({ length: 7 }, (_, i) => {
       const d = new Date(monday.getTime() + i * 86_400_000);
-      return { label: DAY_LABELS[i], dateKey: formatYmd(d), shortDate: `${d.getUTCDate()}/${d.getUTCMonth() + 1}` };
+      return {
+        label: DAY_LABELS[i],
+        dateKey: formatYmd(d),
+        shortDate: `${d.getUTCDate()}/${d.getUTCMonth() + 1}`,
+      };
     });
-  }, []);
+  }, [weekOffset]);
 
-  const monthDays = useMemo(() => {
+  const { monthDays, monthTitle } = useMemo(() => {
     const nowGmt7 = new Date(Date.now() + 7 * 3_600_000);
-    const y = nowGmt7.getUTCFullYear();
-    const m = nowGmt7.getUTCMonth();
+    const targetMonthDate = new Date(
+      Date.UTC(nowGmt7.getUTCFullYear(), nowGmt7.getUTCMonth() + monthOffset, 1)
+    );
+    const y = targetMonthDate.getUTCFullYear();
+    const m = targetMonthDate.getUTCMonth();
     const totalDays = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
-    return Array.from({ length: totalDays }, (_, i) => {
-      const d = new Date(Date.UTC(y, m, i + 1));
-      return { dayNum: i + 1, dateKey: formatYmd(d) };
-    });
-  }, []);
+    return {
+      monthTitle: `Tháng ${m + 1}/${y}`,
+      monthDays: Array.from({ length: totalDays }, (_, i) => {
+        const d = new Date(Date.UTC(y, m, i + 1));
+        return { dayNum: i + 1, dateKey: formatYmd(d) };
+      }),
+    };
+  }, [monthOffset]);
 
   useEffect(() => {
     if (viewMode === "sessions") return;
@@ -199,43 +212,98 @@ export default function ReportsPage() {
         <>
           <SharedCalendarBanner />
           <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
-          <div className="flex flex-wrap items-center gap-2.5 text-xs">
-            <select
-              value={filterStaffId}
-              onChange={(e) => setFilterStaffId(e.target.value)}
-              className="rounded-lg border border-slate-300 px-3 py-1.5"
-            >
-              <option value="">Toàn bộ Giảng viên</option>
-              {staffOptions.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.fullName}
-                </option>
-              ))}
-            </select>
+          <div className="flex flex-wrap items-center justify-between gap-2.5 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={filterStaffId}
+                onChange={(e) => setFilterStaffId(e.target.value)}
+                className="rounded-lg border border-slate-300 px-3 py-1.5"
+              >
+                <option value="">Toàn bộ Giảng viên</option>
+                {staffOptions.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.fullName}
+                  </option>
+                ))}
+              </select>
 
-            <select
-              value={filterZoomId}
-              onChange={(e) => setFilterZoomId(e.target.value)}
-              className="rounded-lg border border-slate-300 px-3 py-1.5"
-            >
-              <option value="">Tất cả phòng One Zoom</option>
-              {zoomOptions.map((z) => (
-                <option key={z.id} value={z.id}>
-                  {z.label}
-                </option>
-              ))}
-            </select>
+              <select
+                value={filterZoomId}
+                onChange={(e) => setFilterZoomId(e.target.value)}
+                className="rounded-lg border border-slate-300 px-3 py-1.5"
+              >
+                <option value="">Tất cả phòng One Zoom</option>
+                {zoomOptions.map((z) => (
+                  <option key={z.id} value={z.id}>
+                    {z.label}
+                  </option>
+                ))}
+              </select>
 
-            <select
-              value={filterZoomTier}
-              onChange={(e) => setFilterZoomTier(e.target.value)}
-              className="rounded-lg border border-slate-300 px-3 py-1.5"
-            >
-              <option value="">Mọi sức chứa Zoom</option>
-              <option value="100">Phòng &lt;100</option>
-              <option value="300">Phòng 300</option>
-              <option value="500">Phòng 500</option>
-            </select>
+              <select
+                value={filterZoomTier}
+                onChange={(e) => setFilterZoomTier(e.target.value)}
+                className="rounded-lg border border-slate-300 px-3 py-1.5"
+              >
+                <option value="">Mọi sức chứa Zoom</option>
+                <option value="100">Phòng &lt;100</option>
+                <option value="300">Phòng 300</option>
+                <option value="500">Phòng 500</option>
+              </select>
+            </div>
+
+            {viewMode === "weekly" ? (
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => setWeekOffset((w) => w - 1)}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  ← Tuần trước
+                </button>
+                <button
+                  onClick={() => setWeekOffset(0)}
+                  className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 font-semibold text-indigo-700"
+                >
+                  {weekDays[0].shortDate} – {weekDays[6].shortDate}
+                </button>
+                <button
+                  onClick={() => setWeekOffset((w) => w + 1)}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Tuần sau →
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => {
+                    setSelectedDayKey(null);
+                    setMonthOffset((m) => m - 1);
+                  }}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  ← Tháng trước
+                </button>
+                <button
+                  onClick={() => {
+                    setSelectedDayKey(null);
+                    setMonthOffset(0);
+                  }}
+                  className="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 font-bold text-indigo-700"
+                >
+                  {monthTitle}
+                </button>
+                <button
+                  onClick={() => {
+                    setSelectedDayKey(null);
+                    setMonthOffset((m) => m + 1);
+                  }}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Tháng sau →
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-3 text-[11px] font-medium">
@@ -247,6 +315,9 @@ export default function ReportsPage() {
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="h-3 w-3 rounded bg-orange-200 border border-orange-500" /> Sự kiện Cộng đồng / Pro / Elite
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-3 w-3 rounded bg-purple-200 border border-purple-500" /> Lịch bận khác / Google Calendar
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="h-3 w-3 rounded bg-slate-300 border border-slate-500" /> Giờ nghỉ bắt buộc 1,5h
