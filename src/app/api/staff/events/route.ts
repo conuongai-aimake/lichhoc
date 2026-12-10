@@ -116,8 +116,9 @@ export async function POST(req: Request) {
       },
     });
 
-    // Đồng bộ công việc / lịch sự kiện mới lên Lịch chung "Freedom – Lịch chung" (kèm nhắc 30p & 10p)
+    // Đồng bộ công việc / lịch sự kiện mới lên Lịch chung "Freedom – Lịch chung" (idempotent theo sourceKey)
     const sharedCal = await syncWorkEventToSharedCalendar({
+      sourceKey: `staffevt:${event.id}`,
       title: `${event.title} — ${event.staff.fullName}`,
       category: "STAFF_WORK",
       startTimeUtc: event.startTimeUtc,

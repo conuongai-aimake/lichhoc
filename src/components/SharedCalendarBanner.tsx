@@ -33,11 +33,11 @@ export function SharedCalendarBanner() {
       const data = await res.json();
       if (res.ok) {
         setSyncResult(
-          data.syncedLiveCount > 0
-            ? `Đã đồng bộ trực tiếp ${data.syncedLiveCount}/${data.totalProcessed} công việc lên ${data.sharedCalendar.calendarName}!`
+          data.syncedLiveCount > 0 || data.pulledExternalEventsCount > 0 || data.duplicatesRemoved > 0
+            ? `Đồng bộ 2 chiều xong: Đẩy ${data.syncedLiveCount}/${data.totalProcessed} việc lên Lịch chung • Kéo ${data.pulledExternalEventsCount ?? 0} lịch bận ngoài về khóa booking • Dọn ${data.duplicatesRemoved ?? 0} bản trùng!`
             : data.lastError
             ? `Lỗi đồng bộ Google Calendar: ${data.lastError}`
-            : `Đã chuẩn bị ${data.totalProcessed} sự kiện (chờ gắn Secret GOOGLE_SERVICE_ACCOUNT_JSON trên Cloudflare để đẩy trực tiếp lên Google Calendar).`
+            : `Đã chuẩn bị ${data.totalProcessed} sự kiện (chờ gắn Google Credentials trên Cloudflare).`
         );
       }
     } finally {
@@ -76,7 +76,7 @@ export function SharedCalendarBanner() {
           className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
-          {syncing ? "Đang đồng bộ..." : "Đồng bộ ngay lên Lịch chung"}
+          {syncing ? "Đang đồng bộ 2 chiều..." : "Đồng bộ 2 chiều & Dọn trùng"}
         </button>
         <a
           href={status.openCalendarUrl}

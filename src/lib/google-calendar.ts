@@ -38,6 +38,8 @@ export interface CalendarSyncResult {
 }
 
 export interface SharedCalendarWorkInput {
+  /** Khóa duy nhất (vd: "booked:abc", "master:xyz") để upsert idempotent, không bao giờ nhân bản sự kiện */
+  sourceKey?: string;
   title: string;
   category: "COACHING_1_1" | "GROUP_COACHING" | "COHORT_EVENT" | "STAFF_WORK" | "OVERTIME_ALERT";
   startTimeUtc: Date;
@@ -46,6 +48,18 @@ export interface SharedCalendarWorkInput {
   attendeeEmails?: string[];
   remindersMinutes?: number[];
   location?: string;
+}
+
+export interface PulledGoogleCalendarEvent {
+  id: string;
+  summary: string;
+  description: string;
+  startUtc: Date;
+  endUtc: Date;
+  isAllDay: boolean;
+  creatorEmail?: string;
+  attendeeEmails: string[];
+  isAppManaged: boolean;
 }
 
 export interface SharedCalendarSyncResponse {
@@ -185,9 +199,37 @@ async function refreshGoogleAccessToken(refreshToken: string): Promise<string | 
   return data.access_token ?? null;
 }
 
+function buildDeterministicEventId(sourceKey: string): string {
+  // Google Calendar API v3 event id chỉ cho phép ký tự base32hex (a-v, 0-9), dài 5..1024 ký tự
+  const hashHex = crypto.createHash("sha256").update(sourceKey).digest("hex").slice(0, 32);
+  return `lh${hashHex}`;
+}
+
+async function resolveSharedCalendarAccessToken(): Promise<{
+  token: string | null;
+  mode: SharedCalendarSyncResponse["mode"];
+  error?: string;
+}> {
+  const env = loadEnv();
+  const status = getSharedCalendarStatus();
+  if (status.mode === "OAUTH_REFRESH_TOKEN" && env.GOOGLE_SHARED_CALENDAR_REFRESH_TOKEN) {
+    const token = await refreshGoogleAccessToken(env.GOOGLE_SHARED_CALENDAR_REFRESH_TOKEN);
+    return token
+      ? { token, mode: "OAUTH_REFRESH_TOKEN" }
+      : { token: null, mode: "OAUTH_REFRESH_TOKEN", error: "Không thể làm mới OAuth access_token" };
+  }
+  if (status.mode === "SERVICE_ACCOUNT" && env.GOOGLE_SERVICE_ACCOUNT_JSON) {
+    const res = await getServiceAccountAccessToken(env.GOOGLE_SERVICE_ACCOUNT_JSON);
+    return { token: res.token, mode: "SERVICE_ACCOUNT", error: res.error };
+  }
+  return { token: null, mode: "MOCK_PENDING_CREDENTIALS" };
+}
+
 async function createGoogleCalendarEvent(params: {
   accessToken: string;
   calendarId?: string;
+  deterministicId?: string;
+  sourceKey?: string;
   summary: string;
   description: string;
   location?: string;
@@ -201,6 +243,46 @@ async function createGoogleCalendarEvent(params: {
   const includeAttendees = !params.isServiceAccount && params.attendees.length > 0;
   const query = includeAttendees ? "?sendUpdates=all" : "";
 
+  const eventBody = {
+    ...(params.deterministicId ? { id: params.deterministicId } : {}),
+    summary: params.summary,
+    description: params.description,
+    ...(params.location ? { location: params.location } : {}),
+    start: { dateTime: params.startTimeUtc.toISOString(), timeZone: "UTC" },
+    end: { dateTime: params.endTimeUtc.toISOString(), timeZone: "UTC" },
+    ...(includeAttendees ? { attendees: params.attendees } : {}),
+    ...(params.sourceKey
+      ? { extendedProperties: { private: { lichhocSourceKey: params.sourceKey } } }
+      : {}),
+    reminders: {
+      useDefault: false,
+      overrides: params.remindersMinutes.map((minutes) => ({
+        method: "popup",
+        minutes,
+      })),
+    },
+  };
+
+  // Idempotent Upsert: nếu có deterministicId, thử PUT cập nhật sự kiện sẵn có trước; nếu chưa tồn tại (404) mới POST tạo mới!
+  if (params.deterministicId) {
+    const putRes = await fetch(
+      `https://www.googleapis.com/calendar/v3/calendars/${targetCal}/events/${encodeURIComponent(params.deterministicId)}${query}`,
+      {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${params.accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(eventBody),
+      }
+    );
+    if (putRes.ok) {
+      const updated = (await putRes.json()) as { id?: string; htmlLink?: string };
+      if (updated.id) return { id: updated.id, htmlLink: updated.htmlLink };
+    }
+    // 404 = chưa tồn tại -> tiếp tục POST tạo mới với chính deterministicId này
+  }
+
   const res = await fetch(
     `https://www.googleapis.com/calendar/v3/calendars/${targetCal}/events${query}`,
     {
@@ -209,21 +291,7 @@ async function createGoogleCalendarEvent(params: {
         Authorization: `Bearer ${params.accessToken}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({
-        summary: params.summary,
-        description: params.description,
-        ...(params.location ? { location: params.location } : {}),
-        start: { dateTime: params.startTimeUtc.toISOString(), timeZone: "UTC" },
-        end: { dateTime: params.endTimeUtc.toISOString(), timeZone: "UTC" },
-        ...(includeAttendees ? { attendees: params.attendees } : {}),
-        reminders: {
-          useDefault: false,
-          overrides: params.remindersMinutes.map((minutes) => ({
-            method: "popup",
-            minutes,
-          })),
-        },
-      }),
+      body: JSON.stringify(eventBody),
     }
   );
 
@@ -295,23 +363,18 @@ export async function syncWorkEventToSharedCalendar(
       ? [60, 15]
       : [30, 10]);
 
-  let accessToken: string | null = null;
-  let errorDetail: string | undefined;
-
-  if (status.mode === "SERVICE_ACCOUNT" && env.GOOGLE_SERVICE_ACCOUNT_JSON) {
-    const tokenRes = await getServiceAccountAccessToken(env.GOOGLE_SERVICE_ACCOUNT_JSON);
-    accessToken = tokenRes.token;
-    errorDetail = tokenRes.error;
-  } else if (status.mode === "OAUTH_REFRESH_TOKEN" && env.GOOGLE_SHARED_CALENDAR_REFRESH_TOKEN) {
-    accessToken = await refreshGoogleAccessToken(env.GOOGLE_SHARED_CALENDAR_REFRESH_TOKEN);
-    if (!accessToken) errorDetail = "Không thể làm mới OAuth access_token";
-  }
+  const auth = await resolveSharedCalendarAccessToken();
+  const accessToken = auth.token;
+  let errorDetail: string | undefined = auth.error;
+  const deterministicId = input.sourceKey ? buildDeterministicEventId(input.sourceKey) : undefined;
 
   if (accessToken) {
     try {
       const created = await createGoogleCalendarEvent({
         accessToken,
         calendarId: status.calendarId,
+        deterministicId,
+        sourceKey: input.sourceKey,
         summary,
         description,
         location: input.location,
@@ -319,12 +382,12 @@ export async function syncWorkEventToSharedCalendar(
         endTimeUtc: input.endTimeUtc,
         attendees: (input.attendeeEmails ?? []).map((email) => ({ email })),
         remindersMinutes,
-        isServiceAccount: status.mode === "SERVICE_ACCOUNT",
+        isServiceAccount: auth.mode === "SERVICE_ACCOUNT",
       });
       if (created.id) {
         return {
           synced: true,
-          mode: status.mode,
+          mode: auth.mode,
           calendarId: status.calendarId,
           calendarName: status.calendarName,
           eventId: created.id,
@@ -343,13 +406,148 @@ export async function syncWorkEventToSharedCalendar(
 
   return {
     synced: false,
-    mode: status.mode,
+    mode: auth.mode,
     calendarId: status.calendarId,
     calendarName: status.calendarName,
-    eventId: `gcal_shared_${crypto.randomBytes(6).toString("hex")}`,
+    eventId: deterministicId ?? `gcal_shared_${crypto.randomBytes(6).toString("hex")}`,
     errorDetail,
     payloadPreview: { summary, description, remindersMinutes },
   };
+}
+
+const APP_EVENT_PREFIXES = [
+  "[1:1 Coaching]",
+  "[Group Coaching]",
+  "[Sự kiện Cohort]",
+  "[Công việc Staff]",
+  "[CẢNH BÁO OVERTIME / ĐÈ CA]",
+];
+
+/**
+ * Chiều 2 (Pull): Đọc toàn bộ sự kiện sắp tới từ "Freedom – Lịch chung" (cả sự kiện theo giờ lẫn cả ngày)
+ * để nhập các lịch bận ngoài hệ thống vào `staff_schedule_events` và tự động dọn các bản sao trùng lặp.
+ */
+export async function pullAndDeduplicateSharedCalendar(): Promise<{
+  externalEvents: PulledGoogleCalendarEvent[];
+  duplicatesRemoved: number;
+  error?: string;
+}> {
+  const status = getSharedCalendarStatus();
+  const auth = await resolveSharedCalendarAccessToken();
+  if (!auth.token) {
+    return { externalEvents: [], duplicatesRemoved: 0, error: auth.error };
+  }
+
+  try {
+    const timeMin = new Date(Date.now() - 24 * 3_600_000).toISOString();
+    const timeMax = new Date(Date.now() + 90 * 86_400_000).toISOString();
+    const cal = encodeURIComponent(status.calendarId);
+    const url = `https://www.googleapis.com/calendar/v3/calendars/${cal}/events?singleEvents=true&orderBy=startTime&timeMin=${encodeURIComponent(timeMin)}&timeMax=${encodeURIComponent(timeMax)}&maxResults=250`;
+
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${auth.token}` },
+    });
+    if (!res.ok) {
+      const errText = await res.text();
+      return {
+        externalEvents: [],
+        duplicatesRemoved: 0,
+        error: `Không đọc được Lịch chung HTTP ${res.status}: ${errText.slice(0, 160)}`,
+      };
+    }
+
+    const data = (await res.json()) as {
+      items?: Array<{
+        id?: string;
+        status?: string;
+        summary?: string;
+        description?: string;
+        start?: { dateTime?: string; date?: string };
+        end?: { dateTime?: string; date?: string };
+        creator?: { email?: string };
+        attendees?: Array<{ email?: string }>;
+        extendedProperties?: { private?: { lichhocSourceKey?: string } };
+      }>;
+    };
+
+    const items = (data.items ?? []).filter((it) => it.status !== "cancelled" && it.id);
+    const seenAppEventKeys = new Map<string, string>();
+    const duplicateIdsToDelete: string[] = [];
+    const externalEvents: PulledGoogleCalendarEvent[] = [];
+
+    for (const item of items) {
+      const summary = item.summary ?? "(Không tiêu đề)";
+      const isAllDay = Boolean(item.start?.date && !item.start?.dateTime);
+      const startUtc = item.start?.dateTime
+        ? new Date(item.start.dateTime)
+        : item.start?.date
+        ? new Date(`${item.start.date}T00:00:00+07:00`)
+        : null;
+      const endUtc = item.end?.dateTime
+        ? new Date(item.end.dateTime)
+        : item.end?.date
+        ? new Date(`${item.end.date}T00:00:00+07:00`)
+        : null;
+
+      if (!startUtc || !endUtc || Number.isNaN(startUtc.getTime())) continue;
+
+      const isAppManaged =
+        Boolean(item.extendedProperties?.private?.lichhocSourceKey) ||
+        APP_EVENT_PREFIXES.some((p) => summary.startsWith(p));
+
+      if (isAppManaged) {
+        const dedupKey = `${summary}|${startUtc.toISOString()}|${endUtc.toISOString()}`;
+        const existingId = seenAppEventKeys.get(dedupKey);
+        if (existingId) {
+          // Ưu tiên giữ lại bản có ID chuẩn deterministic `lh...`
+          if (item.id!.startsWith("lh") && !existingId.startsWith("lh")) {
+            duplicateIdsToDelete.push(existingId);
+            seenAppEventKeys.set(dedupKey, item.id!);
+          } else {
+            duplicateIdsToDelete.push(item.id!);
+          }
+        } else {
+          seenAppEventKeys.set(dedupKey, item.id!);
+        }
+        continue;
+      }
+
+      externalEvents.push({
+        id: item.id!,
+        summary,
+        description: item.description ?? "",
+        startUtc,
+        endUtc,
+        isAllDay,
+        creatorEmail: item.creator?.email,
+        attendeeEmails: (item.attendees ?? [])
+          .map((a) => a.email?.toLowerCase())
+          .filter((e): e is string => Boolean(e)),
+        isAppManaged: false,
+      });
+    }
+
+    // Dọn sạch các sự kiện bị nhân bản trước đó trên Lịch chung
+    let duplicatesRemoved = 0;
+    for (const dupId of duplicateIdsToDelete) {
+      const delRes = await fetch(
+        `https://www.googleapis.com/calendar/v3/calendars/${cal}/events/${encodeURIComponent(dupId)}`,
+        {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${auth.token}` },
+        }
+      );
+      if (delRes.ok) duplicatesRemoved += 1;
+    }
+
+    return { externalEvents, duplicatesRemoved };
+  } catch (err) {
+    return {
+      externalEvents: [],
+      duplicatesRemoved: 0,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
 }
 
 /**
@@ -414,8 +612,9 @@ export async function syncSessionToGoogleCalendar(
     `Giờ Việt Nam: ${formatGmt7(input.startTimeUtc)}`,
   ].join("\n");
 
-  // Always sync to "Freedom – Lịch chung" (WITHOUT host_key for security!)
+  // Always sync to "Freedom – Lịch chung" with deterministic sourceKey (WITHOUT host_key for security!)
   const sharedRes = await syncWorkEventToSharedCalendar({
+    sourceKey: `booked:${input.sessionId}`,
     title: `${input.title} — HV: ${input.studentName} | GV: ${input.trainerName}`,
     category: "COACHING_1_1",
     startTimeUtc: input.startTimeUtc,

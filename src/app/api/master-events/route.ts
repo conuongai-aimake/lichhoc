@@ -98,6 +98,7 @@ export async function POST(req: Request) {
     ]);
 
     const sharedCalendar = await syncWorkEventToSharedCalendar({
+      sourceKey: `master:${event.id}`,
       title: event.title,
       category: event.eventType === "COHORT_EVENT" ? "COHORT_EVENT" : "GROUP_COACHING",
       startTimeUtc: event.startTimeUtc,
