@@ -239,21 +239,25 @@ async function createGoogleCalendarEvent(params: {
 
 /**
  * Kiểm tra trạng thái kết nối tới Lịch chung "Freedom – Lịch chung".
+ * Ưu tiên OAUTH_REFRESH_TOKEN khi có đủ (vì OAuth của Gmail thật cho phép mời attendees hiện thẳng lên lịch cá nhân của Học viên & Giảng viên);
+ * fallback sang SERVICE_ACCOUNT (chỉ ghi được lên Lịch chung, không gửi invite attendees do giới hạn Google Workspace).
  */
 export function getSharedCalendarStatus() {
   const env = loadEnv();
   const cid = Buffer.from(env.GOOGLE_SHARED_CALENDAR_ID, "utf8").toString("base64");
-  const mode: SharedCalendarSyncResponse["mode"] = env.GOOGLE_SERVICE_ACCOUNT_JSON
-    ? "SERVICE_ACCOUNT"
-    : env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET && env.GOOGLE_SHARED_CALENDAR_REFRESH_TOKEN
-    ? "OAUTH_REFRESH_TOKEN"
-    : "MOCK_PENDING_CREDENTIALS";
+  const mode: SharedCalendarSyncResponse["mode"] =
+    env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET && env.GOOGLE_SHARED_CALENDAR_REFRESH_TOKEN
+      ? "OAUTH_REFRESH_TOKEN"
+      : env.GOOGLE_SERVICE_ACCOUNT_JSON
+      ? "SERVICE_ACCOUNT"
+      : "MOCK_PENDING_CREDENTIALS";
 
   return {
     calendarId: env.GOOGLE_SHARED_CALENDAR_ID,
     calendarName: env.GOOGLE_SHARED_CALENDAR_NAME,
     mode,
     isLiveConfigured: mode !== "MOCK_PENDING_CREDENTIALS",
+    canInvitePersonalCalendars: mode === "OAUTH_REFRESH_TOKEN",
     openCalendarUrl: `https://calendar.google.com/calendar/u/0/r?cid=${encodeURIComponent(cid)}`,
   };
 }

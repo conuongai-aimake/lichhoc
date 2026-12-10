@@ -403,7 +403,7 @@ export default function StudentBookingPage() {
                               : "—"}
                           </div>
                         </div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           {s.zoom && (
                             <a
                               href={s.zoom.meetingUrl}
@@ -412,6 +412,26 @@ export default function StudentBookingPage() {
                               className="rounded-lg bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-700"
                             >
                               Vào Zoom (Pass: {s.zoom.passcode})
+                            </a>
+                          )}
+                          {s.startTimeUtc && s.endTimeUtc && (
+                            <a
+                              href={`https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(
+                                s.title
+                              )}&dates=${new Date(s.startTimeUtc)
+                                .toISOString()
+                                .replace(/[-:]/g, "")
+                                .replace(/\.\d{3}Z$/, "Z")}/${new Date(s.endTimeUtc)
+                                .toISOString()
+                                .replace(/[-:]/g, "")
+                                .replace(/\.\d{3}Z$/, "Z")}&details=${encodeURIComponent(
+                                `Link Zoom: ${s.zoom?.meetingUrl ?? "Đang cập nhật"}\nPasscode: ${s.zoom?.passcode ?? "—"}`
+                              )}&location=${encodeURIComponent(s.zoom?.meetingUrl ?? "")}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                            >
+                              + Thêm vào Google Calendar
                             </a>
                           )}
                           {isWithin24h ? (

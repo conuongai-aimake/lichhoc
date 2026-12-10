@@ -392,7 +392,25 @@ export default function TrainerPage() {
                   </div>
 
                   <div className="flex flex-col items-end gap-2">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <a
+                        href={`https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(
+                          `[Coaching] ${item.sessionTitle} — ${item.student.fullName}`
+                        )}&dates=${new Date(item.startTimeUtc)
+                          .toISOString()
+                          .replace(/[-:]/g, "")
+                          .replace(/\.\d{3}Z$/, "Z")}/${new Date(item.endTimeUtc)
+                          .toISOString()
+                          .replace(/[-:]/g, "")
+                          .replace(/\.\d{3}Z$/, "Z")}&details=${encodeURIComponent(
+                          `Học viên: ${item.student.fullName} (${item.student.email})\nĐầu việc: ${item.taskName}\nLink Zoom: ${item.zoom?.meetingUrl ?? "—"}\nPasscode: ${item.zoom?.passcode ?? "—"}`
+                        )}&location=${encodeURIComponent(item.zoom?.meetingUrl ?? "")}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="rounded-lg border border-sky-300 bg-sky-50 px-2.5 py-2 text-xs font-semibold text-sky-800 hover:bg-sky-100"
+                      >
+                        + Lịch cá nhân
+                      </a>
                       <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">
                         {item.attendanceStatus === "PENDING" && new Date(item.endTimeUtc).getTime() < Date.now()
                           ? "CHỜ XÁC NHẬN"
