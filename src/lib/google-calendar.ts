@@ -94,6 +94,7 @@ async function getServiceAccountAccessToken(
     const sa = JSON.parse(trimmed) as {
       client_email?: string;
       private_key?: string;
+      private_key_id?: string;
       token_uri?: string;
     };
     if (!sa.client_email || !sa.private_key) {
@@ -106,7 +107,13 @@ async function getServiceAccountAccessToken(
     }
 
     const now = Math.floor(Date.now() / 1000);
-    const header = base64UrlEncode(JSON.stringify({ alg: "RS256", typ: "JWT" }));
+    const header = base64UrlEncode(
+      JSON.stringify({
+        alg: "RS256",
+        typ: "JWT",
+        ...(sa.private_key_id ? { kid: sa.private_key_id } : {}),
+      })
+    );
     const claimSet = base64UrlEncode(
       JSON.stringify({
         iss: sa.client_email,
@@ -142,7 +149,8 @@ async function getServiceAccountAccessToken(
     });
     if (!res.ok) {
       const errText = await res.text();
-      return { token: null, error: `Google OAuth token HTTP ${res.status}: ${errText.slice(0, 160)}` };
+      const kidHint = sa.private_key_id ? ` [kid=${sa.private_key_id.slice(0, 8)}]` : "";
+      return { token: null, error: `Google OAuth token HTTP ${res.status}${kidHint}: ${errText.slice(0, 160)}` };
     }
     const data = (await res.json()) as { access_token?: string };
     return data.access_token
