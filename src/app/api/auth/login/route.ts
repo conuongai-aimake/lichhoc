@@ -19,7 +19,7 @@ export async function GET(req: Request) {
   }
 
   const origin = new URL(req.url).origin;
-  const redirectUri = `${(env.NEXT_PUBLIC_APP_URL || origin).replace(/\/$/, "")}/api/auth/google-calendar/callback`;
+  const redirectUri = `${(origin || env.NEXT_PUBLIC_APP_URL).replace(/\/$/, "")}/api/auth/google-calendar/callback`;
 
   const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
   url.searchParams.set("client_id", env.GOOGLE_CLIENT_ID);

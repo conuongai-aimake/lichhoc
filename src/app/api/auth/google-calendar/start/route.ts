@@ -6,7 +6,7 @@ import { loadEnv } from "@/config/env";
  * để cấp GOOGLE_SHARED_CALENDAR_REFRESH_TOKEN — cho phép gửi Calendar Invite (attendees)
  * hiện trực tiếp lên Google Calendar cá nhân của CẢ Học viên và Giảng viên.
  */
-export async function GET() {
+export async function GET(req: Request) {
   const env = loadEnv();
   if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) {
     return NextResponse.json(
@@ -18,7 +18,8 @@ export async function GET() {
     );
   }
 
-  const redirectUri = `${env.NEXT_PUBLIC_APP_URL.replace(/\/$/, "")}/api/auth/google-calendar/callback`;
+  const origin = new URL(req.url).origin;
+  const redirectUri = `${(origin || env.NEXT_PUBLIC_APP_URL).replace(/\/$/, "")}/api/auth/google-calendar/callback`;
   const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
   url.searchParams.set("client_id", env.GOOGLE_CLIENT_ID);
   url.searchParams.set("redirect_uri", redirectUri);

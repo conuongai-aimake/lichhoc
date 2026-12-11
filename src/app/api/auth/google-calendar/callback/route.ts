@@ -26,7 +26,7 @@ export async function GET(req: Request) {
   }
 
   const env = loadEnv();
-  const redirectUri = `${(env.NEXT_PUBLIC_APP_URL || origin).replace(/\/$/, "")}/api/auth/google-calendar/callback`;
+  const redirectUri = `${(origin || env.NEXT_PUBLIC_APP_URL).replace(/\/$/, "")}/api/auth/google-calendar/callback`;
 
   const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
